@@ -13,8 +13,6 @@ npm run dev
 
 Open [localhost:3000](http://localhost:3000). The visitor experience is at `/welcome`.
 
-For account and other database features, you'll need a PostgreSQL development database URL and an auth secret. Ask me for these and I'll share them privately. Put them in your local `.env` file as `DATABASE_URL` and `AUTH_SECRET`, and don't add that file to the repo. If you're working on Google sign-in or the AI feature, ask me for those settings too. Before running any seed command, check that `DATABASE_URL` points to a development database.
-
 Useful checks:
 
 ```bash
@@ -35,7 +33,7 @@ npm run build
 | `app/api` | Server endpoints |
 | `components/hive` and `components/nav` | Shared app UI and navigation |
 | `references` | Internal HTML design and interaction guide; not served to users |
-| `prisma` | Database schema and local development data |
+| `prisma` | Database schema and seed scripts |
 
 ## What's in place
 
