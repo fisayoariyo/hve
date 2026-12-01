@@ -1,0 +1,9 @@
+- Use Tailwind classes backed by design tokens for colours. Define any new colour in the token system.
+- Centre mobile-first fan and auth screens at 390px maximum. Centre creator dashboard content at 760px maximum.
+- Use h-btn and h-btn-sm for standard and small buttons. Use rounded-card, rounded-sheet, rounded-input, and rounded-full for their respective surfaces.
+- Use Nunito for body text, Playfair Display for decorative type, and Urbanist for the wordmark.
+- Use the accent-deep shadow for standard buttons and the honey shadow token for honey buttons. Reduce the shadow and translate the button 2px on press.
+- Use the existing Sheet with rounded top corners for bottom sheets.
+- Blur gated previews and overlay an upgrade action. Keep private data behind the access check.
+- Compose wrappers in components/hive and leave components/ui unchanged.
+- Ask before installing a package. Run npx tsc --noEmit after each set of changes.
