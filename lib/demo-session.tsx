@@ -12,11 +12,9 @@ const sessionKey = 'hive-demo-session'
 const nameKey = 'hive-demo-name'
 const roleKey = 'hive-demo-role'
 
-// Demo sessions change client UI only; server routes still require Auth.js.
-export const mockAuthEnabled = process.env.NODE_ENV === 'development'
-
 type DemoSessionValue = {
   active: boolean
+  enabled: boolean
   ready: boolean
   user: DemoIdentity
   start: (identity?: Partial<DemoIdentity>) => void
@@ -25,19 +23,21 @@ type DemoSessionValue = {
 
 const DemoSessionContext = createContext<DemoSessionValue>({
   active: false,
+  enabled: false,
   ready: false,
   user: defaultIdentity,
   start: () => {},
   end: () => {},
 })
 
-export function DemoSessionProvider({ children }: { children: React.ReactNode }) {
+// Demo sessions only change client UI; server routes still require Auth.js.
+export function DemoSessionProvider({ children, enabled }: { children: React.ReactNode; enabled: boolean }) {
   const [active, setActive] = useState(false)
   const [ready, setReady] = useState(false)
   const [user, setUser] = useState(defaultIdentity)
 
   useEffect(() => {
-    if (mockAuthEnabled && sessionStorage.getItem(sessionKey) === 'active') {
+    if (enabled && sessionStorage.getItem(sessionKey) === 'active') {
       const name = sessionStorage.getItem(nameKey)?.trim()
       const role = sessionStorage.getItem(roleKey)
       // Hydrate the client-only preview identity from sessionStorage after hydration.
@@ -49,10 +49,10 @@ export function DemoSessionProvider({ children }: { children: React.ReactNode })
       setActive(true)
     }
     setReady(true)
-  }, [])
+  }, [enabled])
 
   const start = (identity?: Partial<DemoIdentity>) => {
-    if (!mockAuthEnabled) return
+    if (!enabled) return
     const nextUser: DemoIdentity = {
       name: identity?.name?.trim().slice(0, 80) || defaultIdentity.name,
       role: identity?.role === 'ARTISTE' ? 'ARTISTE' : 'FAN',
@@ -72,7 +72,7 @@ export function DemoSessionProvider({ children }: { children: React.ReactNode })
     setActive(false)
   }
 
-  return <DemoSessionContext.Provider value={{ active, ready, user, start, end }}>{children}</DemoSessionContext.Provider>
+  return <DemoSessionContext.Provider value={{ active, enabled, ready, user, start, end }}>{children}</DemoSessionContext.Provider>
 }
 
 export const useDemoSession = () => useContext(DemoSessionContext)

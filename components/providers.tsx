@@ -5,7 +5,7 @@ import { SessionProvider } from 'next-auth/react'
 import { MusicPlayerProvider } from '@/lib/music-player-context'
 import { DemoSessionProvider } from '@/lib/demo-session'
 
-export function Providers({ children }: { children: React.ReactNode }) {
+export function Providers({ children, mockAuthEnabled }: { children: React.ReactNode; mockAuthEnabled: boolean }) {
   useEffect(() => {
     const fonts = document.createElement('link')
     fonts.rel = 'stylesheet'
@@ -17,7 +17,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <SessionProvider>
       <MusicPlayerProvider>
-        <DemoSessionProvider>{children}</DemoSessionProvider>
+        <DemoSessionProvider enabled={mockAuthEnabled}>{children}</DemoSessionProvider>
       </MusicPlayerProvider>
     </SessionProvider>
   )

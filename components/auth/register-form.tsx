@@ -10,10 +10,11 @@ import { HiveCard } from '@/components/hive/HiveCard'
 import { HiveField } from '@/components/hive/HiveField'
 import { HiveChip } from '@/components/hive/HiveChip'
 import { useLoginDialog } from '@/components/nav/account-prompt'
-import { mockAuthEnabled, useDemoSession } from '@/lib/demo-session'
+import { useDemoSession } from '@/lib/demo-session'
 
 export function RegisterForm({ googleEnabled, initialRole, destination }: { googleEnabled: boolean; initialRole: 'fan' | 'artiste'; destination?: string }) {
   const demo = useDemoSession()
+  const mockAuthEnabled = demo.enabled
   const [role, setRole] = useState<'fan' | 'artiste'>(initialRole)
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')

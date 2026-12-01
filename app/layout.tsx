@@ -3,6 +3,7 @@ import { ThemeProvider } from '@/components/theme-provider'
 import { Toaster } from '@/components/ui/sonner'
 import { ChunkLoadErrorHandler } from '@/components/chunk-load-error-handler'
 import { Providers } from '@/components/providers'
+import { isMockAuthEnabled } from '@/lib/mock-auth-config'
 
 export const metadata = {
   title: 'Nectrr Hive — Where Music Meets Community',
@@ -29,7 +30,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" suppressHydrationWarning>
       <body className="min-h-screen bg-page font-sans antialiased">
         <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false} disableTransitionOnChange>
-          <Providers>
+          <Providers mockAuthEnabled={isMockAuthEnabled()}>
             {children}
             <Toaster />
             <ChunkLoadErrorHandler />

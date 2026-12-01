@@ -13,6 +13,8 @@ npm run dev
 
 Open [localhost:3000](http://localhost:3000). The visitor experience is at `/welcome`.
 
+For frontend testing, local development and Vercel Preview deployments have a temporary demo sign-in. Enter a valid email or phone number, then any 6-digit code except `000000`. This creates a tab-only UI session; it does not create an account or authenticate server API requests. Vercel Production keeps demo sign-in disabled.
+
 Useful checks:
 
 ```bash

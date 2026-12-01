@@ -6,10 +6,11 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { ChevronLeft } from 'lucide-react'
 import { HiveButton } from '@/components/hive/HiveButton'
-import { mockAuthEnabled, useDemoSession } from '@/lib/demo-session'
+import { useDemoSession } from '@/lib/demo-session'
 
 export function LoginForm({ googleEnabled, redirectTo, destination, onClose }: { googleEnabled: boolean; redirectTo: string; destination?: string; onClose?: () => void }) {
   const demo = useDemoSession()
+  const mockAuthEnabled = demo.enabled
   const [identifier,setIdentifier] = useState('')
   const [code,setCode] = useState('')
   const [password,setPassword] = useState('')
@@ -39,9 +40,27 @@ export function LoginForm({ googleEnabled, redirectTo, destination, onClose }: {
       setStep(mockAuthEnabled ? 'code' : 'password');return
     }
     if(step==='code') {
-      if (!mockAuthEnabled) { setError('Demo code sign-in is only available in development.');return }
+      if (!mockAuthEnabled) { setError('Demo code sign-in is unavailable in this deployment.');return }
       if(!/^\d{6}$/.test(code)){setError('Enter all 6 digits.');return}
-      if(code==='000000'){setError('That code is wrong. Check the latest text from us, or go back to resend.');return}
+      let response: Response
+      try {
+        response = await fetch('/api/mock-auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ identifier, code }),
+        })
+      } catch {
+        setError('Could not reach demo sign-in. Please try again.')
+        return
+      }
+      const result: unknown = await response.json().catch(() => null)
+      if (!response.ok) {
+        const message = result !== null && typeof result === 'object' && 'error' in result && typeof result.error === 'string'
+          ? result.error
+          : 'Could not verify the demo code.'
+        setError(message)
+        return
+      }
       try {
         demo.start()
       } catch {
