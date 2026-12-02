@@ -4,6 +4,7 @@ import { useEffect } from 'react'
 import { SessionProvider } from 'next-auth/react'
 import { MusicPlayerProvider } from '@/lib/music-player-context'
 import { DemoSessionProvider } from '@/lib/demo-session'
+import { HiveAuthProvider } from '@/lib/hive-auth'
 
 export function Providers({ children, mockAuthEnabled }: { children: React.ReactNode; mockAuthEnabled: boolean }) {
   useEffect(() => {
@@ -16,9 +17,11 @@ export function Providers({ children, mockAuthEnabled }: { children: React.React
 
   return (
     <SessionProvider>
-      <MusicPlayerProvider>
-        <DemoSessionProvider enabled={mockAuthEnabled}>{children}</DemoSessionProvider>
-      </MusicPlayerProvider>
+      <HiveAuthProvider>
+        <MusicPlayerProvider>
+          <DemoSessionProvider enabled={mockAuthEnabled}>{children}</DemoSessionProvider>
+        </MusicPlayerProvider>
+      </HiveAuthProvider>
     </SessionProvider>
   )
 }

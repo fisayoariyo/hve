@@ -1,28 +1,60 @@
 'use client'
 
-import { Suspense, use, useState } from 'react'
+import { Suspense, use, useMemo, useState, type FormEvent } from 'react'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { ChevronLeft, ChevronRight, Heart, Lock, MessageCircle, Mic, Pencil, Play, Star, X } from 'lucide-react'
-import { usePrototype } from '@/lib/prototype-state'
+import {
+  ChevronLeft,
+  ChevronRight,
+  Flag,
+  Flame,
+  Heart,
+  Lock,
+  MessageCircle,
+  Pencil,
+  Play,
+  Shield,
+  Sparkles,
+  Star,
+  Trash2,
+  X,
+} from 'lucide-react'
+import { MembershipSheet } from '@/components/hive/MembershipSheet'
 import { CoverArt, HexAvatar } from '@/components/hive/PrototypeSVGs'
-import { useSession } from 'next-auth/react'
-import { useDemoSession } from '@/lib/demo-session'
+import {
+  communitiesApi,
+  contentApi,
+  getApiErrorMessage,
+  isApiError,
+  membershipApi,
+  moderationApi,
+  type Comment,
+  type Poll,
+  type Post,
+  type PublicCommunity,
+  type ReactionRequest,
+  type ReportRequest,
+  type Space,
+} from '@/lib/api'
+import { useHiveAuth } from '@/lib/hive-auth'
+import { usePrototype } from '@/lib/prototype-state'
+import { themeToCssVars } from '@/lib/theme-vars'
 
 type Tab = 'Feed' | 'Spaces' | 'Store' | 'Classes' | 'Lives' | 'People'
 type Extra = 'none' | 'glasses' | 'cap' | 'phones' | 'gele'
-const skins = ['#5A3A22','#8D5524','#C68642','#E0AC69','#F1C27D','#FFDBAC']
-const backgrounds = ['#D6E4FD','#FDE7B8','#CDEFE0','#F9D3E4','#E3D7F7','#111111']
-const tabs: Tab[] = ['Feed','Spaces','Store','Classes','Lives','People']
+const skins = ['#5A3A22', '#8D5524', '#C68642', '#E0AC69', '#F1C27D', '#FFDBAC']
+const backgrounds = ['#D6E4FD', '#FDE7B8', '#CDEFE0', '#F9D3E4', '#E3D7F7', '#111111']
+const tabs: Tab[] = ['Feed', 'Spaces', 'Store', 'Classes', 'Lives', 'People']
 const card = 'rounded-[24px] border border-[#dedede] bg-white'
-const communityData = {
-  'halo-house': { name:'Halo House', creator:'Ayo Halo', first:'Ayo', role:'Producer', members:'1,284', skin:'#5A3A22', bg:'#FDE7B8', cover:1, coverTitle:'LAGOS LIGHT', next:'Listening party: Lagos Light', when:'Sat 8pm', going:'642 fans going', space:'Wins', spaceDescription:'Share your placements and milestones', poll:'Which version of "Lagos Light" should I finish first?', options:['Afro-house remix','Acoustic version','Amapiano flip'], locked:'Unreleased demo for Inner Circle', note:'this is where I share everything first.', winAuthor:'Tolu', winSpace:'Wins', winText:"Finally got my first placement! Ayo's masterclass is the reason.", live:false },
-  'funmi-laughs': { name:'Funmi Laughs', creator:'Funmi Laughs', first:'Funmi', role:'Comedian', members:'3,920', skin:'#E0AC69', bg:'#F9D3E4', cover:3, coverTitle:'ROAST NIGHT', next:'Friday roast night (live)', when:'Live now', going:'1,100 fans watching', space:'Fan art', spaceDescription:'Show off what you made', poll:'Which skit should become a series?', options:['Danfo driver vs. passenger','Naija mums at the airport','Office WhatsApp group'], locked:'Members-only skit for Inner Circle', note:'pull up, laugh, and send me your skit ideas.', winAuthor:'Ada', winSpace:'Fan art', winText:'Drew Funmi as a Nollywood poster lol', live:true },
-  'coach-remi': { name:'Coach Remi', creator:'Coach Remi', first:'Remi', role:'Fitness coach', members:'2,410', skin:'#C68642', bg:'#CDEFE0', cover:2, coverTitle:'30 DAY STRENGTH', next:'Live workout: legs and core', when:'Tue 6am', going:'380 fans going', space:'Check-ins', spaceDescription:'Log your workout every day', poll:'What should week 4 focus on?', options:['Upper body','Mobility','HIIT'], locked:'Week 3 plan for Inner Circle', note:'show up daily, even for 10 minutes.', winAuthor:'Bayo', winSpace:'Check-ins', winText:'Day 12 done. Down 3kg since I joined.', live:false },
-  'zee-paints': { name:'Zee Paints', creator:'Zee Paints', first:'Zee', role:'Visual artist', members:'860', skin:'#8D5524', bg:'#E3D7F7', cover:4, coverTitle:'COLOUR STUDY', next:'Studio tour and Q&A', when:'Sat 8pm', going:'120 fans going', space:'Fan art', spaceDescription:'Share your art and works in progress', poll:'Which colour palette should I use next?', options:['Warm earth','Ocean blue','Bright citrus'], locked:'Studio process for Inner Circle', note:'A little colour can change your whole day.', winAuthor:'Ada', winSpace:'Fan art', winText:'Finished a new sketch today.', live:false },
-  'dj-kilo': { name:'DJ Kilo', creator:'DJ Kilo', first:'Kilo', role:'DJ', members:'860', skin:'#5A3A22', bg:'#D6E4FD', cover:5, coverTitle:'AFROHOUSE SET', next:'Afrohouse set from the studio', when:'Live now', going:'642 fans watching', space:'Track IDs', spaceDescription:'Find and share the tracks from each set', poll:'What should I play in the next set?', options:['Afrobeats classics','Deep house','Amapiano'], locked:'Full set replay for Inner Circle', note:'Good music, good people, no skips.', winAuthor:'Musa', winSpace:'Track IDs', winText:"Found the track from last Friday's set.", live:true },
-  'the-lagos-pod': { name:'The Lagos Pod', creator:'The Lagos Pod', first:'The Lagos Pod', role:'Podcast', members:'860', skin:'#FFDBAC', bg:'#FDE7B8', cover:0, coverTitle:'DANFO DREAMS', next:'New episode: Lagos after dark', when:'Fri 8pm', going:'86 fans going', space:'Episode chat', spaceDescription:'Talk about the latest episode', poll:'Which guest should come on next?', options:['A music producer','A comedian','A street photographer'], locked:'Bonus episode for Inner Circle', note:'Stories from the city, one episode at a time.', winAuthor:'Bisi', winSpace:'Episode chat', winText:'This week’s guest had me laughing all commute.', live:false },
-} as const
+
+function formatRelativeTime(iso: string): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000))
+  if (diffSec < 60) return 'now'
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m`
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h`
+  return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+}
 
 function Avatar({ skin, bg, extra, size = 200 }: { skin: string; bg: string; extra: Extra; size?: number }) {
   return <svg width={size} height={size} viewBox="0 0 200 200" role="img" aria-label={`Avatar with ${extra === 'none' ? 'no accessory' : extra}`}>
@@ -58,140 +90,1428 @@ function AvatarEditor({ onBack, onSave, community }: { onBack: () => void; onSav
   </div>
 }
 
-function Wins({ onBack, toast, space, community, description }: { onBack: () => void; toast: (s: string) => void; space: string; community: string; description: string }) {
-  const [draft,setDraft] = useState('')
-  const [posts,setPosts] = useState([{name:'Ada',text:'Just hit 1,000 streams on my first song!',time:'1h',likes:24},{name:'Musa',text:'Who else is coming Saturday?',time:'2h',likes:12},{name:'Kay',text:'Dropping a new beat tonight, feedback welcome',time:'3h',likes:31}])
-  const [liked,setLiked] = useState<string[]>([])
-  const [reply,setReply] = useState<string|null>(null)
-  return <div className="space-y-[18px] px-[18px] pb-8 pt-4">
-    <div className="flex items-center gap-3"><Back onClick={onBack} label={`Back to ${community}`}/><div><h1 className="text-xl font-semibold">{space}</h1><p className="text-[15px] leading-6 text-[#666]">{community} · {description}</p></div></div>
-    <div className={`${card} p-4`}><div className="flex items-start gap-3"><HexAvatar size={36} skin={skins[2]} bg={backgrounds[2]}/><textarea aria-label={`Share something in ${space}`} placeholder={`Share something in ${space}`} value={draft} onChange={e=>setDraft(e.target.value)} className="h-[84px] min-w-0 flex-1 resize-none rounded-[18px] border border-[#dedede] p-4 outline-none placeholder:text-[#888]"/></div><div className="mt-3 flex items-center gap-3"><button type="button" onClick={()=>toast('Photo picker opened')} className="flex h-[44px] items-center gap-2 rounded-full border border-[#dedede] px-4"><Pencil size={17}/>Photo</button><button type="button" onClick={()=>toast('Audio recorder opened')} className="flex h-[44px] items-center gap-2 rounded-full border border-[#dedede] px-4"><Mic size={17}/>Audio</button><span className="flex-1"/><button type="button" onClick={()=>{if(!draft.trim())return;setPosts([{name:'You',text:draft.trim(),time:'now',likes:0},...posts]);setDraft('');toast(`Posted to ${space}`)}} className="rounded-full bg-[#367bf5] px-5 py-3 font-semibold text-white shadow-[0_4px_0_#285cba]">Post</button></div></div>
-    {posts.map((post,index)=><div key={`${post.name}-${index}`} className={`${card} p-4`}><div className="flex items-center gap-3"><HexAvatar size={36} skin="#8D5524" bg="#E3D7F7"/><b className="flex-1">{post.name}</b><span className="text-sm text-[#666]">{post.time}</span></div><p className="my-3 text-[17px]">{post.text}</p><div className="flex gap-3"><button type="button" aria-label={`Like ${post.name}'s post`} onClick={()=>setLiked(current=>current.includes(String(index))?current.filter(i=>i!==String(index)):[...current,String(index)])} className="flex items-center gap-2 rounded-full border border-[#dedede] px-4 py-2"><Heart size={18} fill={liked.includes(String(index))?'currentColor':'none'}/>{post.likes+Number(liked.includes(String(index)))}</button><button type="button" onClick={()=>setReply(reply===String(index)?null:String(index))} className="flex items-center gap-2 rounded-full border border-[#dedede] px-4 py-2"><MessageCircle size={18}/>1</button></div>{reply===String(index)&&<input aria-label="Write a reply" placeholder="Write a reply" className="mt-3 w-full rounded-xl border border-[#dedede] p-3" onKeyDown={e=>{if(e.key==='Enter'){toast('Reply posted');setReply(null)}}}/>}</div>)}
-  </div>
+function ReportForm({
+  targetType,
+  targetId,
+  onDone,
+}: {
+  targetType: ReportRequest['target_type']
+  targetId: string
+  onDone: () => void
+}) {
+  const { showToast } = usePrototype()
+  const [reason, setReason] = useState<ReportRequest['reason']>('spam')
+  const [details, setDetails] = useState('')
+  const reportMutation = useMutation({
+    mutationFn: () =>
+      moderationApi.report({
+        target_type: targetType,
+        target_id: targetId,
+        reason,
+        ...(details.trim() ? { details: details.trim() } : {}),
+      }),
+    onSuccess: () => {
+      showToast('Report submitted for moderator review.')
+      onDone()
+    },
+    onError: error => showToast(getApiErrorMessage(error)),
+  })
+
+  return (
+    <form
+      onSubmit={e => {
+        e.preventDefault()
+        reportMutation.mutate()
+      }}
+      className="mt-3 space-y-2 rounded-xl border border-line bg-page p-3 text-xs"
+    >
+      <div className="flex items-center justify-between">
+        <b>Report {targetType}</b>
+        <button type="button" onClick={onDone} className="text-muted underline">Cancel</button>
+      </div>
+      <select
+        value={reason}
+        onChange={e => setReason(e.target.value as ReportRequest['reason'])}
+        className="h-9 w-full rounded-lg border border-line bg-surface px-2 text-xs"
+      >
+        <option value="spam">Spam</option>
+        <option value="harassment">Harassment</option>
+        <option value="scam">Scam</option>
+        <option value="nsfw">NSFW</option>
+        <option value="copyright">Copyright</option>
+        <option value="other">Other</option>
+      </select>
+      <input
+        value={details}
+        maxLength={1000}
+        onChange={e => setDetails(e.target.value)}
+        placeholder="Optional context…"
+        className="h-9 w-full rounded-lg border border-line bg-surface px-2.5 text-xs"
+      />
+      <button
+        type="submit"
+        disabled={reportMutation.isPending}
+        className="rounded-full bg-ink px-4 py-1.5 text-xs font-bold text-white"
+      >
+        {reportMutation.isPending ? 'Sending…' : 'Submit report'}
+      </button>
+    </form>
+  )
 }
 
-function FunmiFeed({ vote, onVote, onPeople, onUpgrade, toast }: { vote:number|null; onVote:(index:number)=>void; onPeople:()=>void; onUpgrade:()=>void; toast:(message:string)=>void }) {
-  const [commented,setCommented] = useState(false)
-  return <>
-    <article className={`${card} p-4`}>
-      <div className="flex items-center gap-3"><HexAvatar size={40} skin="#E0AC69" bg="#F9D3E4"/><div className="min-w-0 flex-1"><div className="flex items-center gap-1"><b className="truncate">Funmi Laughs</b><span className="rounded-full bg-[#111] px-2 py-0.5 text-xs font-bold text-white">Creator</span></div><span className="text-sm text-[#666]">2h</span></div><span className="rounded-full bg-[#111] px-3 py-1 text-xs font-semibold text-white">Inner Circle</span></div>
-      <div className="mt-3 flex min-h-[155px] flex-col items-center justify-center gap-2 rounded-[16px] bg-[repeating-linear-gradient(135deg,#e9f0ff_0px,#e9f0ff_12px,#dce8fc_12px,#dce8fc_24px)] p-4 text-center"><Lock size={18} className="text-[#2563d7]"/><b>Members-only skit for Inner Circle</b><button type="button" onClick={onUpgrade} className="rounded-full bg-[#367bf5] px-5 py-2.5 font-semibold text-white shadow-[0_4px_0_#285cba]">Upgrade to unlock</button></div>
-      <div className="mt-3 flex items-center gap-3 text-sm text-[#666]"><Heart size={16}/>342 · <MessageCircle size={16}/>58</div>
-      {commented?<p className="mt-3 rounded-xl bg-[#e9f0ff] p-3 text-sm">This is so good!</p>:<button type="button" onClick={()=>{setCommented(true);toast('Commented · +10 XP')}} className="mt-3 flex items-center gap-2 rounded-full border border-[#111] px-4 py-2.5 shadow-[0_4px_0_#111]"><MessageCircle size={17}/>Comment · +10 XP</button>}
-    </article>
-    <article id="community-poll" className={`${card} scroll-mt-24 p-4`}><div className="flex items-center gap-3"><HexAvatar size={40} skin="#E0AC69" bg="#F9D3E4"/><div><div className="flex items-center gap-1"><b>Funmi Laughs</b><span className="rounded-full bg-[#111] px-2 py-0.5 text-xs font-bold text-white">Creator</span></div><span className="text-sm text-[#666]">Poll · ends in 2 days</span></div></div><h2 className="mt-3 font-semibold">Which skit should become a series?</h2><div className="mt-3 space-y-2">{['Danfo driver vs. passenger','Naija mums at the airport','Office WhatsApp group'].map((option,index)=><button key={option} type="button" aria-pressed={vote===index} onClick={()=>onVote(index)} className="block w-full rounded-[17px] border border-[#ddd] px-4 py-4 text-left">{option}{vote!==null&&<span className="float-right">{[48,31,21][index]}%</span>}</button>)}</div><p className="mt-3 text-sm text-[#666]">442 votes</p></article>
-    <article className={`${card} p-4`}><h2 className="text-sm font-bold uppercase tracking-wide text-[#666]">Top fans this week</h2>{[['1','Kay','Level 9','1450 XP','#8D5524','#E3D7F7'],['2','Bisi','Level 7','980 XP','#5A3A22','#F9D3E4'],['3','Femi','Level 6','760 XP','#E0AC69','#CDEFE0']].map(([rank,name,level,xp,skin,bg])=><div key={name} className="flex items-center gap-3 border-b border-[#ddd] py-4 last:border-0"><b className={`w-4 ${rank==='1'?'text-[#f5a524]':'text-[#666]'}`}>{rank}</b><HexAvatar size={36} skin={skin} bg={bg}/><span className="flex-1"><b>{name}</b><span className="block text-sm text-[#666]">{level}</span></span><span className="text-sm text-[#666]">{xp}</span></div>)}<button type="button" onClick={onPeople} className="mt-4 w-full rounded-full border border-[#111] py-3 shadow-[0_4px_0_#111]">See all fans</button></article>
-    <article className={`${card} p-4`}><div className="flex items-center gap-2"><HexAvatar size={36} skin="#C68642" bg="#CDEFE0"/><div><b>Ada</b> <span className="text-sm text-[#666]">in Fan art · 5h</span></div></div><p className="my-3 text-[16px]">Drew Funmi as a Nollywood poster lol</p><div className="flex items-center gap-2 text-sm text-[#666]"><Heart size={16}/>128 · <MessageCircle size={16}/>31 <span className="flex-1"/><button type="button" onClick={()=>toast('Gift options opened')} className="rounded-full border border-[#ddd] px-4 py-2">⚘ Gift</button></div></article>
-  </>
-}
+function CommentsSection({
+  postId,
+  communityId,
+  spaceId,
+  currentUserId,
+  isStaff,
+  isMuted,
+}: {
+  postId: string
+  communityId: string
+  spaceId: string
+  currentUserId?: string
+  isStaff: boolean
+  isMuted: boolean
+}) {
+  const { showToast } = usePrototype()
+  const queryClient = useQueryClient()
+  const [draft, setDraft] = useState('')
+  const [replyTo, setReplyTo] = useState<Comment | null>(null)
+  const [reportingCommentId, setReportingCommentId] = useState<string | null>(null)
 
-function HaloFeed({ vote, onVote, onPeople, onUpgrade, toast }: { vote:number|null; onVote:(index:number)=>void; onPeople:()=>void; onUpgrade:()=>void; toast:(message:string)=>void }) {
-  const [commented,setCommented] = useState(false)
-  return <>
-    <article id="community-poll" className={`${card} scroll-mt-24 p-4`}><div className="flex items-center gap-3"><HexAvatar size={40} skin="#5A3A22" bg="#FDE7B8"/><div><div className="flex items-center gap-1"><b>Ayo Halo</b><span className="rounded-full bg-[#111] px-2 py-0.5 text-xs font-bold text-white">Creator</span></div><span className="text-sm text-[#666]">Poll · ends in 2 days</span></div></div><h2 className="mt-3 font-semibold">Which version of &quot;Lagos Light&quot; should I finish first?</h2><div className="mt-3 space-y-2">{['Afro-house remix','Acoustic version','Amapiano flip'].map((option,index)=><button key={option} type="button" aria-pressed={vote===index} onClick={()=>onVote(index)} className="block w-full rounded-[17px] border border-[#ddd] px-4 py-4 text-left">{option}{vote!==null&&<span className="float-right">{[48,31,21][index]}%</span>}</button>)}</div><p className="mt-3 text-sm text-[#666]">442 votes</p></article>
-    <article className={`${card} p-4`}><div className="flex items-center justify-between"><span className="rounded-full bg-[#e9f0ff] px-3 py-1 text-sm font-semibold text-[#2563d7]">▥ &nbsp;Poll</span><span className="text-sm text-[#666]">Ended</span></div><h2 className="mt-3 font-semibold">Best track on Harmattan Tapes?</h2><div className="mt-3 space-y-2">{[['Dust and Gold','30%','30%'],['Ikeja After Dark 🏆','49%','49%'],['Cold Mornings','21%','21%']].map(([name,result,width],index)=><div key={name} className={`relative overflow-hidden rounded-[17px] border ${index===1?'border-[#159566]':'border-[#ddd]'}`}><span className={`absolute inset-y-0 left-0 ${index===1?'bg-[#dcf5e8]':'bg-[#e9f0ff]'}`} style={{width}}/><div className="relative flex justify-between px-4 py-4"><span>{name}</span><b>{result}</b></div></div>)}</div><p className="mt-3 text-sm text-[#666]">700 votes</p></article>
-    <article className={`${card} p-4`}><div className="flex items-center gap-3"><HexAvatar size={40} skin="#5A3A22" bg="#FDE7B8"/><div className="min-w-0 flex-1"><div className="flex items-center gap-1"><b>Ayo Halo</b><span className="rounded-full bg-[#111] px-2 py-0.5 text-xs font-bold text-white">Creator</span></div><span className="text-sm text-[#666]">2h</span></div><span className="rounded-full bg-[#111] px-3 py-1 text-xs font-semibold text-white">Inner Circle</span></div><div className="mt-3 flex min-h-[155px] flex-col items-center justify-center gap-2 rounded-[16px] bg-[repeating-linear-gradient(135deg,#e9f0ff_0px,#e9f0ff_12px,#dce8fc_12px,#dce8fc_24px)] p-4 text-center"><Lock size={18} className="text-[#2563d7]"/><b>Unreleased demo for Inner Circle</b><button type="button" onClick={onUpgrade} className="rounded-full bg-[#367bf5] px-5 py-2.5 font-semibold text-white shadow-[0_4px_0_#285cba]">Upgrade to unlock</button></div><div className="mt-3 flex items-center gap-3 text-sm text-[#666]"><Heart size={16}/>342 · <MessageCircle size={16}/>58</div>{commented?<p className="mt-3 rounded-xl bg-[#e9f0ff] p-3 text-sm">Comment added</p>:<button type="button" onClick={()=>{setCommented(true);toast('Commented · +10 XP')}} className="mt-3 flex items-center gap-2 rounded-full border border-[#111] px-4 py-2.5 shadow-[0_4px_0_#111]"><MessageCircle size={17}/>Comment · +10 XP</button>}</article>
-    <article className={`${card} p-4`}><h2 className="text-sm font-bold uppercase tracking-wide text-[#666]">Top fans this week</h2>{[['1','Kay','Level 9','1450 XP','#8D5524','#E3D7F7'],['2','Bisi','Level 7','980 XP','#5A3A22','#F9D3E4'],['3','Femi','Level 6','760 XP','#E0AC69','#CDEFE0']].map(([rank,name,level,xp,skin,bg])=><div key={name} className="flex items-center gap-3 border-b border-[#ddd] py-4 last:border-0"><b className={`w-4 ${rank==='1'?'text-[#f5a524]':'text-[#666]'}`}>{rank}</b><HexAvatar size={36} skin={skin} bg={bg}/><span className="flex-1"><b>{name}</b><span className="block text-sm text-[#666]">{level}</span></span><span className="text-sm text-[#666]">{xp}</span></div>)}<button type="button" onClick={onPeople} className="mt-4 w-full rounded-full border border-[#111] py-3 shadow-[0_4px_0_#111]">See all fans</button></article>
-    <article className={`${card} p-4`}><div className="flex items-center gap-2"><HexAvatar size={36} skin="#C68642" bg="#CDEFE0"/><div><b>Tolu</b> <span className="text-sm text-[#666]">in Wins · 5h</span></div></div><p className="my-3 text-[16px]">Finally got my first placement! Ayo&apos;s masterclass is the reason.</p><div className="flex items-center gap-2 text-sm text-[#666]"><Heart size={16}/>128 · <MessageCircle size={16}/>31 <span className="flex-1"/><button type="button" onClick={()=>toast('Gift options opened')} className="rounded-full border border-[#ddd] px-4 py-2">⚘ Gift</button></div></article>
-  </>
-}
+  const commentsQuery = useQuery({
+    queryKey: ['comments', postId],
+    queryFn: () => contentApi.listComments(postId, { limit: 50 }),
+  })
 
-function GuestHivePreview({ slug, community }: { slug: string; community: typeof communityData[keyof typeof communityData] }) {
-  const [tab, setTab] = useState<'Posts' | 'Store' | 'Events' | 'About'>('Posts')
-  const { openModal } = usePrototype()
-  const post = slug === 'funmi-laughs'
-    ? 'New roast night clips are up. Which one should become a series?'
-    : slug === 'coach-remi'
-      ? 'Day 12 check-in: show up for yourself, even if it is just ten minutes.'
-      : slug === 'halo-house'
-        ? "Full demo from last night's session. Tell me what you think."
-        : `Welcome to ${community.name}. Tell us what you think about the latest update.`
-  const eventTitle = community.next
-  const eventWhen = community.when
+  const invalidate = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['comments', postId] }),
+      queryClient.invalidateQueries({ queryKey: ['feed', communityId] }),
+      queryClient.invalidateQueries({ queryKey: ['space-posts', communityId, spaceId] }),
+    ])
+  }
 
-  return <div className="mx-auto w-full max-w-[820px] px-4 pb-8 pt-4 md:px-8 md:pt-8">
-    <div className="relative h-[112px] rounded-[22px] bg-gradient-to-br from-[#5A3A22] to-[#3A7DF6]">
-      <div className="absolute -bottom-7 left-4 rounded-full border-4 border-page"><HexAvatar size={68} skin={community.skin} bg={community.bg}/></div>
+  const createCommentMutation = useMutation({
+    mutationFn: () =>
+      contentApi.createComment(postId, {
+        body: draft.trim(),
+        ...(replyTo ? { parent_id: replyTo.id } : {}),
+      }),
+    onSuccess: async comment => {
+      setDraft('')
+      setReplyTo(null)
+      await invalidate()
+      if (comment.status === 'held') {
+        showToast('Your comment was held for moderator review.')
+      }
+    },
+    onError: error => showToast(getApiErrorMessage(error)),
+  })
+
+  const deleteCommentMutation = useMutation({
+    mutationFn: (commentId: string) => contentApi.deleteComment(commentId),
+    onSuccess: async () => {
+      await invalidate()
+      showToast('Comment deleted.')
+    },
+    onError: error => showToast(getApiErrorMessage(error)),
+  })
+
+  const reactCommentMutation = useMutation({
+    mutationFn: ({ commentId, active }: { commentId: string; active: boolean }) =>
+      active
+        ? contentApi.unreactToComment(commentId)
+        : contentApi.reactToComment(commentId, { kind: 'heart' }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['comments', postId] }),
+    onError: error => showToast(getApiErrorMessage(error)),
+  })
+
+  const comments = commentsQuery.data?.data ?? []
+
+  return (
+    <div className="mt-3 space-y-2.5 border-t border-line pt-3">
+      {commentsQuery.isLoading ? (
+        <p className="text-xs text-muted">Loading comments…</p>
+      ) : commentsQuery.isError ? (
+        <p className="text-xs text-destructive">{getApiErrorMessage(commentsQuery.error)}</p>
+      ) : comments.length === 0 ? (
+        <p className="text-xs text-muted">No comments yet. Start the conversation.</p>
+      ) : (
+        <div className="space-y-2">
+          {comments.map(comment => {
+            const canDelete = isStaff || comment.author.id === currentUserId
+            const isReply = Boolean(comment.parent_id)
+            return (
+              <div
+                key={comment.id}
+                className={`rounded-xl bg-page p-3 text-sm ${isReply ? 'ml-5 border-l-2 border-accent/40' : ''}`}
+              >
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span>
+                    <b>{comment.author.display_name}</b>
+                    {comment.status === 'held' && (
+                      <span className="ml-2 rounded-full bg-honey-soft px-2 py-0.5 font-bold text-honey">
+                        Held for review
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-muted">{formatRelativeTime(comment.created_at)}</span>
+                </div>
+                <p className="mt-1 whitespace-pre-wrap text-sm">{comment.body}</p>
+                <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-muted">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      reactCommentMutation.mutate({
+                        commentId: comment.id,
+                        active: comment.my_reaction !== null,
+                      })
+                    }
+                    className={`inline-flex items-center gap-1 ${comment.my_reaction ? 'font-bold text-accent-deep' : ''}`}
+                  >
+                    <Heart size={13} fill={comment.my_reaction ? 'currentColor' : 'none'} />
+                    {comment.like_count}
+                  </button>
+                  {!comment.parent_id && !isMuted && (
+                    <button
+                      type="button"
+                      onClick={() => setReplyTo(comment)}
+                      className="font-semibold hover:text-ink"
+                    >
+                      Reply
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setReportingCommentId(reportingCommentId === comment.id ? null : comment.id)}
+                    className="hover:text-ink"
+                  >
+                    Report
+                  </button>
+                  {canDelete && (
+                    <button
+                      type="button"
+                      disabled={deleteCommentMutation.isPending}
+                      onClick={() => deleteCommentMutation.mutate(comment.id)}
+                      className="text-destructive hover:underline"
+                    >
+                      Delete
+                    </button>
+                  )}
+                </div>
+                {reportingCommentId === comment.id && (
+                  <ReportForm
+                    targetType="comment"
+                    targetId={comment.id}
+                    onDone={() => setReportingCommentId(null)}
+                  />
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {!isMuted && (
+        <form
+          onSubmit={e => {
+            e.preventDefault()
+            if (!draft.trim()) return
+            createCommentMutation.mutate()
+          }}
+          className="space-y-1.5"
+        >
+          {replyTo && (
+            <div className="flex items-center justify-between text-xs text-muted">
+              <span>Replying to <b>{replyTo.author.display_name}</b></span>
+              <button type="button" onClick={() => setReplyTo(null)} className="underline">Cancel</button>
+            </div>
+          )}
+          <div className="flex gap-2">
+            <input
+              aria-label="Write a comment"
+              placeholder={replyTo ? `Reply to ${replyTo.author.display_name}…` : 'Write a comment…'}
+              value={draft}
+              onChange={e => setDraft(e.target.value)}
+              maxLength={4000}
+              className="h-10 min-w-0 flex-1 rounded-xl border border-line bg-surface px-3 text-sm"
+            />
+            <button
+              type="submit"
+              disabled={!draft.trim() || createCommentMutation.isPending}
+              className="rounded-xl bg-ink px-4 text-xs font-bold text-white disabled:opacity-50"
+            >
+              {createCommentMutation.isPending ? 'Sending…' : 'Reply'}
+            </button>
+          </div>
+        </form>
+      )}
     </div>
-    <div className="mt-9">
-      <h1 className="text-[22px] font-extrabold">{community.name}</h1>
-      <p className="mt-1 text-[14px] text-muted">{community.role} · {community.members} members</p>
-      <div className="mt-4 grid grid-cols-2 gap-3">
-        <button type="button" onClick={() => openModal('account', 'join this community')} className="rounded-full bg-accent px-4 py-3 text-center text-[15px] font-bold text-white shadow-[0_4px_0_var(--accent-deep)]">Join free</button>
-        <button type="button" onClick={() => openModal('account', 'join the Inner Circle')} className="rounded-full border border-ink bg-surface px-4 py-3 text-center text-[15px] font-semibold shadow-[0_4px_0_var(--ink)]">Inner Circle</button>
+  )
+}
+
+function PostCard({
+  post,
+  currentUserId,
+  isStaff,
+  isMuted,
+  onUpgrade,
+}: {
+  post: Post
+  currentUserId?: string
+  isStaff: boolean
+  isMuted: boolean
+  onUpgrade: () => void
+}) {
+  const { showToast } = usePrototype()
+  const queryClient = useQueryClient()
+  const [commentsOpen, setCommentsOpen] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [editDraft, setEditDraft] = useState(post.body ?? '')
+  const [reporting, setReporting] = useState(false)
+
+  const invalidate = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['feed', post.community_id] }),
+      queryClient.invalidateQueries({ queryKey: ['space-posts', post.community_id, post.space_id] }),
+    ])
+  }
+
+  const reactMutation = useMutation({
+    mutationFn: (kind: ReactionRequest['kind']) =>
+      post.my_reaction === kind
+        ? contentApi.unreactToPost(post.id)
+        : contentApi.reactToPost(post.id, { kind }),
+    onSuccess: invalidate,
+    onError: error => showToast(getApiErrorMessage(error)),
+  })
+
+  const updateMutation = useMutation({
+    mutationFn: () => contentApi.updatePost(post.id, { body: editDraft.trim() }),
+    onSuccess: async () => {
+      setEditing(false)
+      await invalidate()
+      showToast('Post updated.')
+    },
+    onError: error => showToast(getApiErrorMessage(error)),
+  })
+
+  const deleteMutation = useMutation({
+    mutationFn: () => contentApi.deletePost(post.id),
+    onSuccess: async () => {
+      await invalidate()
+      showToast('Post deleted.')
+    },
+    onError: error => showToast(getApiErrorMessage(error)),
+  })
+
+  const isOwnPost = Boolean(currentUserId && post.author.id === currentUserId)
+  const isLocked = post.locked || post.body === null
+
+  return (
+    <article className={`${card} p-4`}>
+      <div className="flex items-center gap-3">
+        <HexAvatar size={40} skin="#5A3A22" bg="#FDE7B8" />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <b className="truncate">{post.author.display_name}</b>
+            {post.author.username && <span className="text-xs text-muted">@{post.author.username}</span>}
+            {post.pinned && (
+              <span className="rounded-full bg-[#e9f0ff] px-2 py-0.5 text-[11px] font-bold text-[#1556c0]">
+                Pinned
+              </span>
+            )}
+            {post.status === 'held' && (
+              <span className="rounded-full bg-[#fde7b8] px-2 py-0.5 text-[11px] font-bold text-[#6b4708]">
+                Held · {post.held_reason || 'pending review'}
+              </span>
+            )}
+          </div>
+          <span className="text-xs text-[#666]">{formatRelativeTime(post.created_at)}</span>
+        </div>
+        {post.required_rank > 0 && (
+          <span className="rounded-full bg-[#111] px-3 py-1 text-xs font-semibold text-white">
+            Tier {post.required_rank}+
+          </span>
+        )}
+      </div>
+
+      {isLocked ? (
+        <div className="mt-3 flex min-h-[155px] flex-col items-center justify-center gap-2 rounded-[16px] bg-[repeating-linear-gradient(135deg,#e9f0ff_0px,#e9f0ff_12px,#dce8fc_12px,#dce8fc_24px)] p-4 text-center">
+          <Lock size={18} className="text-[#2563d7]" />
+          <b>Members-only post (Tier {post.required_rank}+)</b>
+          <button
+            type="button"
+            onClick={onUpgrade}
+            className="rounded-full bg-[#367bf5] px-5 py-2.5 text-sm font-semibold text-white shadow-[0_4px_0_#285cba]"
+          >
+            Upgrade to unlock
+          </button>
+        </div>
+      ) : editing ? (
+        <form
+          onSubmit={e => {
+            e.preventDefault()
+            if (!editDraft.trim()) return
+            updateMutation.mutate()
+          }}
+          className="mt-3 space-y-2"
+        >
+          <textarea
+            rows={3}
+            required
+            value={editDraft}
+            onChange={e => setEditDraft(e.target.value)}
+            className="w-full rounded-xl border border-line bg-page p-3 text-sm"
+          />
+          <div className="flex gap-2">
+            <button
+              type="submit"
+              disabled={updateMutation.isPending}
+              className="rounded-full bg-accent px-4 py-1.5 text-xs font-bold text-white"
+            >
+              {updateMutation.isPending ? 'Saving…' : 'Save'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setEditing(false)}
+              className="rounded-full border border-line px-4 py-1.5 text-xs font-bold"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      ) : (
+        <p className="my-3 whitespace-pre-wrap text-[16px] leading-relaxed">{post.body}</p>
+      )}
+
+      {!isLocked && (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {([
+            ['heart', Heart],
+            ['fire', Flame],
+            ['hype', Sparkles],
+          ] as const).map(([kind, Icon]) => {
+            const active = post.my_reaction === kind
+            return (
+              <button
+                key={kind}
+                type="button"
+                aria-label={`React with ${kind}`}
+                disabled={reactMutation.isPending}
+                onClick={() => reactMutation.mutate(kind)}
+                className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold ${
+                  active ? 'border-accent bg-soft text-accent-deep' : 'border-[#dedede] text-[#444]'
+                }`}
+              >
+                <Icon size={15} fill={kind === 'heart' && active ? 'currentColor' : 'none'} />
+                {kind === 'heart' ? post.like_count : kind}
+              </button>
+            )
+          })}
+
+          <button
+            type="button"
+            onClick={() => setCommentsOpen(open => !open)}
+            className="flex items-center gap-1.5 rounded-full border border-[#dedede] px-3 py-1.5 text-xs font-semibold text-[#444]"
+          >
+            <MessageCircle size={15} />
+            {post.comment_count}
+          </button>
+
+          <span className="flex-1" />
+
+          {isOwnPost && !editing && (
+            <button
+              type="button"
+              aria-label="Edit post"
+              onClick={() => {
+                setEditDraft(post.body ?? '')
+                setEditing(true)
+              }}
+              className="grid size-8 place-items-center rounded-full text-muted hover:bg-page hover:text-ink"
+            >
+              <Pencil size={14} />
+            </button>
+          )}
+          {(isOwnPost || isStaff) && (
+            <button
+              type="button"
+              aria-label="Delete post"
+              disabled={deleteMutation.isPending}
+              onClick={() => deleteMutation.mutate()}
+              className="grid size-8 place-items-center rounded-full text-muted hover:bg-page hover:text-destructive"
+            >
+              <Trash2 size={14} />
+            </button>
+          )}
+          {!isOwnPost && (
+            <button
+              type="button"
+              aria-label="Report post"
+              onClick={() => setReporting(prev => !prev)}
+              className="grid size-8 place-items-center rounded-full text-muted hover:bg-page hover:text-ink"
+            >
+              <Flag size={14} />
+            </button>
+          )}
+        </div>
+      )}
+
+      {reporting && (
+        <ReportForm
+          targetType="post"
+          targetId={post.id}
+          onDone={() => setReporting(false)}
+        />
+      )}
+
+      {commentsOpen && !isLocked && (
+        <CommentsSection
+          postId={post.id}
+          communityId={post.community_id}
+          spaceId={post.space_id}
+          currentUserId={currentUserId}
+          isStaff={isStaff}
+          isMuted={isMuted}
+        />
+      )}
+    </article>
+  )
+}
+
+function PollCard({
+  poll,
+  canAdminPoll,
+}: {
+  poll: Poll
+  canAdminPoll: boolean
+}) {
+  const { showToast } = usePrototype()
+  const queryClient = useQueryClient()
+  const [multiSelection, setMultiSelection] = useState<string[]>([])
+
+  const voteMutation = useMutation({
+    mutationFn: (optionIds: string[]) => contentApi.votePoll(poll.id, { option_ids: optionIds }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['polls', poll.community_id] })
+      showToast('Vote recorded.')
+    },
+    onError: error => showToast(getApiErrorMessage(error)),
+  })
+
+  const endPollMutation = useMutation({
+    mutationFn: () => contentApi.endPoll(poll.id),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['polls', poll.community_id] })
+      showToast('Poll ended.')
+    },
+    onError: error => showToast(getApiErrorMessage(error)),
+  })
+
+  const canVote = poll.can_vote && !poll.ended
+  const totalVotes = poll.total_votes ?? 0
+
+  return (
+    <article className={`${card} p-4`}>
+      <div className="flex items-center justify-between gap-2 text-xs text-muted">
+        <span className="rounded-full bg-[#e9f0ff] px-3 py-1 font-semibold text-[#2563d7]">
+          Poll · {poll.kind === 'multi' ? 'Multiple choice' : 'Single choice'}
+        </span>
+        <span>
+          {poll.ended ? 'Ended' : `Ends ${new Date(poll.ends_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`}
+        </span>
+      </div>
+      <h2 className="mt-3 font-semibold">{poll.question}</h2>
+
+      <div className="mt-3 space-y-2">
+        {poll.options.map(option => {
+          const isVoted = poll.my_votes.includes(option.id)
+          const isSelected = multiSelection.includes(option.id)
+          const pct =
+            poll.show_results && option.vote_count !== null && totalVotes > 0
+              ? Math.round((option.vote_count / totalVotes) * 100)
+              : null
+
+          return (
+            <button
+              key={option.id}
+              type="button"
+              disabled={!canVote || voteMutation.isPending}
+              aria-pressed={isVoted || isSelected}
+              onClick={() => {
+                if (!canVote) return
+                if (poll.kind === 'single') {
+                  voteMutation.mutate([option.id])
+                } else {
+                  setMultiSelection(prev =>
+                    prev.includes(option.id) ? prev.filter(id => id !== option.id) : [...prev, option.id]
+                  )
+                }
+              }}
+              className={`relative block w-full overflow-hidden rounded-[17px] border px-4 py-3.5 text-left ${
+                isVoted || isSelected ? 'border-accent font-semibold' : 'border-[#ddd]'
+              } disabled:cursor-default`}
+            >
+              {pct !== null && (
+                <span
+                  className={`absolute inset-y-0 left-0 ${isVoted ? 'bg-[#dcf5e8]' : 'bg-[#e9f0ff]'}`}
+                  style={{ width: `${pct}%` }}
+                />
+              )}
+              <div className="relative flex justify-between gap-2">
+                <span>{option.label}{isVoted ? ' ✓' : ''}</span>
+                {pct !== null && <b>{pct}%</b>}
+              </div>
+            </button>
+          )
+        })}
+      </div>
+
+      {poll.kind === 'multi' && canVote && multiSelection.length > 0 && (
+        <button
+          type="button"
+          disabled={voteMutation.isPending}
+          onClick={() => voteMutation.mutate(multiSelection)}
+          className="mt-3 rounded-full bg-accent px-4 py-2 text-xs font-bold text-white"
+        >
+          {voteMutation.isPending ? 'Submitting…' : 'Submit vote'}
+        </button>
+      )}
+
+      <div className="mt-3 flex items-center justify-between text-xs text-[#666]">
+        <span>
+          {poll.total_votes !== null ? `${poll.total_votes} votes` : poll.results === 'on_end' ? 'Results shown when poll ends' : 'Vote to see results'}
+        </span>
+        {canAdminPoll && !poll.ended && (
+          <button
+            type="button"
+            disabled={endPollMutation.isPending}
+            onClick={() => endPollMutation.mutate()}
+            className="font-bold text-destructive hover:underline"
+          >
+            End poll
+          </button>
+        )}
+      </div>
+    </article>
+  )
+}
+
+function SpaceDetailView({
+  space,
+  communityId,
+  communityName,
+  currentUserId,
+  isStaff,
+  isMuted,
+  onBack,
+  onUpgrade,
+}: {
+  space: Space
+  communityId: string
+  communityName: string
+  currentUserId?: string
+  isStaff: boolean
+  isMuted: boolean
+  onBack: () => void
+  onUpgrade: () => void
+}) {
+  const { showToast } = usePrototype()
+  const queryClient = useQueryClient()
+  const [draft, setDraft] = useState('')
+  const [postError, setPostError] = useState('')
+
+  const spaceFeedQuery = useInfiniteQuery({
+    queryKey: ['space-posts', communityId, space.id],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => contentApi.listSpacePosts(communityId, space.id, { limit: 20, cursor: pageParam }),
+    getNextPageParam: last => last.next_cursor || undefined,
+  })
+
+  const createPostMutation = useMutation({
+    mutationFn: () => contentApi.createPost(communityId, space.id, { body: draft.trim() }),
+    onSuccess: async post => {
+      setDraft('')
+      setPostError('')
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['space-posts', communityId, space.id] }),
+        queryClient.invalidateQueries({ queryKey: ['feed', communityId] }),
+      ])
+      if (post.status === 'held') {
+        showToast('Your post was held for moderator review before appearing.')
+      } else {
+        showToast(`Posted to ${space.name}`)
+      }
+    },
+    onError: error => setPostError(getApiErrorMessage(error)),
+  })
+
+  const canPost = !isMuted && (space.post_policy === 'members' || isStaff)
+  const posts = spaceFeedQuery.data?.pages.flatMap(p => p.data) ?? []
+  const pinned = spaceFeedQuery.data?.pages[0]?.pinned ?? []
+
+  return (
+    <div className="space-y-[18px] px-[18px] pb-8 pt-4">
+      <div className="flex items-center gap-3">
+        <Back onClick={onBack} label={`Back to ${communityName}`} />
+        <div>
+          <h1 className="text-xl font-semibold">{space.name}</h1>
+          <p className="text-[14px] leading-5 text-[#666]">{communityName}{space.description ? ` · ${space.description}` : ''}</p>
+        </div>
+      </div>
+
+      {canPost ? (
+        <form
+          onSubmit={(e: FormEvent<HTMLFormElement>) => {
+            e.preventDefault()
+            if (!draft.trim()) return
+            createPostMutation.mutate()
+          }}
+          className={`${card} p-4`}
+        >
+          <div className="flex items-start gap-3">
+            <HexAvatar size={36} skin={skins[2]} bg={backgrounds[2]} />
+            <textarea
+              aria-label={`Share something in ${space.name}`}
+              placeholder={`Share something in ${space.name}`}
+              value={draft}
+              onChange={e => setDraft(e.target.value)}
+              maxLength={10000}
+              className="h-[84px] min-w-0 flex-1 resize-none rounded-[18px] border border-[#dedede] p-4 outline-none placeholder:text-[#888]"
+            />
+          </div>
+          {postError && <p role="alert" className="mt-2 text-xs font-semibold text-destructive">{postError}</p>}
+          <div className="mt-3 flex items-center justify-end">
+            <button
+              type="submit"
+              disabled={!draft.trim() || createPostMutation.isPending}
+              className="rounded-full bg-[#367bf5] px-5 py-2.5 text-sm font-semibold text-white shadow-[0_4px_0_#285cba] disabled:opacity-50"
+            >
+              {createPostMutation.isPending ? 'Posting…' : 'Post'}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div className={`${card} p-4 text-xs text-muted`}>
+          {isMuted ? 'You are muted in this community and cannot post right now.' : 'Only community staff can post in this space.'}
+        </div>
+      )}
+
+      {spaceFeedQuery.isLoading ? (
+        <div className={`${card} p-6 text-center text-sm text-muted`}>Loading posts…</div>
+      ) : spaceFeedQuery.isError ? (
+        <div className={`${card} space-y-2 p-6 text-center`}>
+          <p className="text-sm text-destructive">{getApiErrorMessage(spaceFeedQuery.error)}</p>
+          <button type="button" onClick={() => spaceFeedQuery.refetch()} className="text-sm font-bold underline">Retry</button>
+        </div>
+      ) : pinned.length === 0 && posts.length === 0 ? (
+        <div className={`${card} p-6 text-center text-sm text-muted`}>No posts in {space.name} yet.</div>
+      ) : (
+        <div className="space-y-[18px]">
+          {pinned.map(post => (
+            <PostCard
+              key={`pinned-${post.id}`}
+              post={post}
+              currentUserId={currentUserId}
+              isStaff={isStaff}
+              isMuted={isMuted}
+              onUpgrade={onUpgrade}
+            />
+          ))}
+          {posts.map(post => (
+            <PostCard
+              key={post.id}
+              post={post}
+              currentUserId={currentUserId}
+              isStaff={isStaff}
+              isMuted={isMuted}
+              onUpgrade={onUpgrade}
+            />
+          ))}
+          {spaceFeedQuery.hasNextPage && (
+            <button
+              type="button"
+              disabled={spaceFeedQuery.isFetchingNextPage}
+              onClick={() => spaceFeedQuery.fetchNextPage()}
+              className="w-full rounded-full border border-line bg-surface py-3 text-sm font-bold"
+            >
+              {spaceFeedQuery.isFetchingNextPage ? 'Loading more…' : 'Load more posts'}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function GuestHivePreview({
+  slug,
+  data,
+  isAuthenticated,
+}: {
+  slug: string
+  data: PublicCommunity
+  isAuthenticated: boolean
+}) {
+  const queryClient = useQueryClient()
+  const [tab, setTab] = useState<'Posts' | 'Tiers' | 'Rules' | 'About'>('Posts')
+  const [agreedRules, setAgreedRules] = useState(false)
+  const [answers, setAnswers] = useState<Record<string, string>>({})
+  const [joinError, setJoinError] = useState('')
+  const { community, tiers, rules, join_questions, viewer } = data
+
+  const orderedTiers = [...tiers].sort((a, b) => a.rank - b.rank)
+  const paidTiers = orderedTiers.filter(t => !t.is_free && t.prices.length > 0)
+
+  const joinMutation = useMutation({
+    mutationFn: async () => {
+      if (rules.length > 0 && !agreedRules) {
+        throw new Error('Agree to the community rules first.')
+      }
+      if (join_questions.some(q => !(answers[q] || '').trim())) {
+        throw new Error('Please answer all join questions.')
+      }
+      return membershipApi.joinCommunity(community.id, {
+        ...(rules.length > 0 ? { agreed_rules: agreedRules } : {}),
+        ...(join_questions.length > 0 ? { answers } : {}),
+      })
+    },
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['public-community', slug] }),
+        queryClient.invalidateQueries({ queryKey: ['membership', community.id] }),
+        queryClient.invalidateQueries({ queryKey: ['my-communities'] }),
+      ])
+    },
+    onError: error => {
+      setJoinError(
+        isApiError(error) && error.code === 'rules_required'
+          ? 'Please agree to the community rules first.'
+          : isApiError(error) && error.code === 'answers_required'
+            ? 'Please answer all join questions.'
+            : getApiErrorMessage(error)
+      )
+    },
+  })
+
+  return (
+    <div className="mx-auto w-full max-w-[820px] px-4 pb-8 pt-4 md:px-8 md:pt-8">
+      <div className="relative h-[112px] rounded-[22px] bg-gradient-to-br from-[#5A3A22] to-[#3A7DF6]">
+        <div className="absolute -bottom-7 left-4 rounded-full border-4 border-page">
+          <HexAvatar size={68} skin="#5A3A22" bg="#FDE7B8" />
+        </div>
+      </div>
+      <div className="mt-9">
+        <h1 className="text-[22px] font-extrabold">{community.name}</h1>
+        <p className="mt-1 text-[14px] capitalize text-muted">
+          {community.category} · {community.member_count.toLocaleString()} {community.member_word}
+        </p>
+
+        {isAuthenticated && (rules.length > 0 || join_questions.length > 0) && (
+          <div className="mt-4 space-y-2 rounded-[18px] border border-line bg-surface p-3.5 text-sm">
+            {rules.length > 0 && (
+              <>
+                <div className="flex items-center gap-1.5 text-xs font-bold"><Shield size={14} /> Rules</div>
+                <ol className="list-decimal list-inside space-y-1 text-xs text-muted">
+                  {rules.map((r, i) => <li key={i}>{r}</li>)}
+                </ol>
+                <label className="flex items-center gap-2 pt-1 text-xs font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={agreedRules}
+                    onChange={e => { setAgreedRules(e.target.checked); setJoinError('') }}
+                    className="size-4 accent-[var(--accent)]"
+                  />
+                  I agree to the community rules
+                </label>
+              </>
+            )}
+            {join_questions.map(q => (
+              <label key={q} className="block text-xs font-semibold">
+                {q}
+                <input
+                  value={answers[q] ?? ''}
+                  onChange={e => { setAnswers(prev => ({ ...prev, [q]: e.target.value })); setJoinError('') }}
+                  className="mt-1 h-9 w-full rounded-lg border border-line bg-page px-2.5 text-xs font-normal"
+                />
+              </label>
+            ))}
+          </div>
+        )}
+
+        {joinError && <p role="alert" className="mt-3 text-xs font-semibold text-destructive">{joinError}</p>}
+
+        <div className="mt-4 grid grid-cols-2 gap-3">
+          {isAuthenticated ? (
+            <button
+              type="button"
+              disabled={joinMutation.isPending}
+              onClick={() => joinMutation.mutate()}
+              className="rounded-full bg-accent px-4 py-3 text-center text-[15px] font-bold text-white shadow-[0_4px_0_var(--accent-deep)] disabled:opacity-60"
+            >
+              {joinMutation.isPending ? 'Joining…' : 'Join free'}
+            </button>
+          ) : (
+            <Link
+              href={`/login?next=${encodeURIComponent(`/${slug}/hive`)}`}
+              className="rounded-full bg-accent px-4 py-3 text-center text-[15px] font-bold text-white shadow-[0_4px_0_var(--accent-deep)]"
+            >
+              Join free
+            </Link>
+          )}
+          {paidTiers.length > 0 ? (
+            <MembershipSheet
+              community={community}
+              tiers={orderedTiers}
+              viewer={viewer}
+              rules={rules}
+              joinQuestions={join_questions}
+              trigger={
+                <button
+                  type="button"
+                  className="rounded-full border border-ink bg-surface px-4 py-3 text-center text-[15px] font-semibold shadow-[0_4px_0_var(--ink)]"
+                >
+                  {paidTiers[0].name}
+                </button>
+              }
+            />
+          ) : (
+            <Link
+              href={`/${slug}/community`}
+              className="rounded-full border border-ink bg-surface px-4 py-3 text-center text-[15px] font-semibold shadow-[0_4px_0_var(--ink)]"
+            >
+              View tiers
+            </Link>
+          )}
+        </div>
+      </div>
+
+      <div role="tablist" aria-label="Community sections" className="mt-4 flex h-12 items-stretch gap-6 border-b border-line">
+        {(['Posts', 'Tiers', 'Rules', 'About'] as const).map(item => (
+          <button
+            key={item}
+            type="button"
+            role="tab"
+            aria-selected={tab === item}
+            onClick={() => setTab(item)}
+            className={`border-b-2 px-1 text-[14px] ${tab === item ? 'border-ink font-bold text-ink' : 'border-transparent text-muted'}`}
+          >
+            {item}
+          </button>
+        ))}
+      </div>
+
+      <div className="space-y-3 pt-3">
+        {tab === 'Posts' && (
+          <section className="relative flex min-h-[190px] flex-col items-center justify-center overflow-hidden rounded-[22px] border border-line bg-surface px-4 text-center">
+            <Lock size={20} />
+            <b className="mt-2 text-[15px]">Join {community.name} to view the feed</b>
+            <p className="mt-1 text-[13px] text-muted">
+              Chat with {community.member_count.toLocaleString()} {community.member_word}, vote in polls, and browse spaces.
+            </p>
+          </section>
+        )}
+        {tab === 'Tiers' && (
+          <div className="space-y-3">
+            {orderedTiers.map(tier => (
+              <div key={tier.id} className="rounded-[22px] border border-line bg-surface p-4">
+                <div className="flex items-center justify-between">
+                  <b>{tier.name}</b>
+                  <span className="text-sm font-bold">
+                    {tier.is_free ? 'Free' : tier.prices[0] ? `${tier.prices[0].price.display}/${tier.prices[0].interval}` : 'Paid'}
+                  </span>
+                </div>
+                {tier.perks.length > 0 && (
+                  <ul className="mt-2 space-y-1 text-xs text-muted">
+                    {tier.perks.map(p => <li key={p}>• {p}</li>)}
+                  </ul>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+        {tab === 'Rules' && (
+          <section className="rounded-[22px] border border-line bg-surface p-4">
+            {rules.length > 0 ? (
+              <ol className="list-decimal list-inside space-y-1.5 text-sm">
+                {rules.map((r, i) => <li key={i}>{r}</li>)}
+              </ol>
+            ) : (
+              <p className="text-sm text-muted">No custom rules posted yet.</p>
+            )}
+          </section>
+        )}
+        {tab === 'About' && (
+          <section className="rounded-[22px] border border-line bg-surface p-4">
+            <p className="text-[15px] leading-6">{community.about || community.tagline || `${community.name} on Hive.`}</p>
+            <div className="mt-4 divide-y divide-line text-[14px]">
+              <div className="flex justify-between py-3"><span className="text-muted">Members</span><b>{community.member_count.toLocaleString()}</b></div>
+              {community.city && <div className="flex justify-between py-3"><span className="text-muted">City</span><b>{community.city}</b></div>}
+              <div className="flex justify-between py-3"><span className="text-muted">Visibility</span><b className="capitalize">{community.visibility}</b></div>
+            </div>
+          </section>
+        )}
       </div>
     </div>
-    <div role="tablist" aria-label="Community sections" className="mt-4 flex h-12 items-stretch gap-6 border-b border-line">
-      {(['Posts', 'Store', 'Events', 'About'] as const).map(item => (
-        <button key={item} type="button" role="tab" aria-selected={tab === item} onClick={() => setTab(item)} className={`border-b-2 px-1 text-[14px] ${tab === item ? 'border-ink font-bold text-ink' : 'border-transparent text-muted'}`}>{item}</button>
-      ))}
-    </div>
-    <div className="space-y-3 pt-3">
-      {tab === 'Posts' && <>
-        <article className="rounded-[22px] border border-line bg-surface p-4">
-          <div className="flex items-center gap-2.5"><HexAvatar size={34} skin={community.skin} bg={community.bg}/><b className="flex-1 text-[14px]">{community.creator}</b><span className="text-[13px] text-muted">2h</span></div>
-          <p className="mt-2 text-[15px] leading-5">{post}</p>
-          <p className="mt-2 text-[13px] text-muted">♥ {slug === 'funmi-laughs' ? '342 · 58' : '214 · 38'} replies</p>
-        </article>
-        <section className="relative flex min-h-[170px] flex-col items-center justify-center overflow-hidden rounded-[22px] border border-line bg-surface px-4 text-center">
-          <div aria-hidden="true" className="absolute inset-3 select-none overflow-hidden text-left text-[13px] leading-6 text-muted blur-[4px]"><b>Community highlights</b><p>Fans shared their thoughts and replied to the latest post.</p><p>{community.creator} started a poll: what should we do next?</p></div>
-          <div className="relative z-10 flex flex-col items-center"><Lock size={19}/><b className="mt-2 text-[14px]">Join free to see all posts</b><p className="mt-1 text-[13px] text-muted">Plus chat with {community.members} fans and join lives</p><button type="button" onClick={() => openModal('account', 'join this community')} className="mt-2 rounded-full bg-accent px-4 py-2 text-[13px] font-bold text-white shadow-[0_3px_0_var(--accent-deep)]">Join free</button></div>
-        </section>
-      </>}
-      {tab === 'Store' && <section className="flex min-h-[190px] flex-col items-center justify-center rounded-[22px] border border-line bg-surface px-5 text-center"><Lock size={20}/><h2 className="mt-3 text-[15px] font-bold">Join to access the store</h2><p className="mt-1 text-[13px] text-muted">Create a free account to browse community releases and offers.</p><button type="button" onClick={() => openModal('account', 'access the store')} className="mt-3 rounded-full bg-accent px-5 py-2.5 text-[14px] font-bold text-white">Join free</button></section>}
-      {tab === 'Events' && <section className="rounded-[22px] border border-line bg-surface p-4"><div className="flex items-center gap-3"><span className="grid size-12 place-items-center rounded-xl bg-soft text-[12px] font-bold text-accent-deep">SAT<br/>8PM</span><div className="flex-1"><b className="text-[14px]">{eventTitle}</b><p className="mt-1 text-[13px] text-muted">{eventWhen} · {community.members} fans</p></div></div><button type="button" onClick={() => openModal('account', 'RSVP to events')} className="mt-4 inline-flex rounded-full bg-accent px-5 py-2.5 text-[14px] font-bold text-white">Join to RSVP</button></section>}
-      {tab === 'About' && <section className="rounded-[22px] border border-line bg-surface p-4"><p className="text-[15px] leading-6">A community by {community.creator}. Join to get updates, connect with fans and take part in live events.</p><div className="mt-4 divide-y divide-line text-[14px]"><div className="flex justify-between py-3"><span className="text-muted">Members</span><b>{community.members}</b></div><div className="flex justify-between py-3"><span className="text-muted">Fan Club</span><b>Free</b></div><div className="flex justify-between py-3"><span className="text-muted">Inner Circle</span><b>Membership</b></div></div></section>}
-    </div>
-  </div>
+  )
 }
 
 function HiveContent({ params }: { params: Promise<{ artisteSlug: string }> }) {
   const { artisteSlug } = use(params)
-  const c = communityData[artisteSlug as keyof typeof communityData] ?? communityData['halo-house']
-  const { status } = useSession()
-  const demo = useDemoSession()
-  const { state, showToast, openModal } = usePrototype()
   const router = useRouter()
   const searchParams = useSearchParams()
+  const queryClient = useQueryClient()
   const returnTo = searchParams.get('returnTo')
-  const [screen,setScreen] = useState<'home'|'editor'|'wins'>(searchParams.get('editAvatar') === '1' ? 'editor' : 'home')
-  const [tab,setTab] = useState<Tab>('Feed')
-  const [welcome,setWelcome] = useState(true)
-  const [vote,setVote] = useState<number|null>(null)
-  const [rsvp,setRsvp] = useState(false)
-  if (state.x.guest || (status === 'unauthenticated' && !demo.active)) return <GuestHivePreview slug={artisteSlug} community={c}/>
-  if(screen==='editor') return <AvatarEditor
-    community={c.name}
-    onBack={() => returnTo === 'settings' ? router.push('/profile?settings=1') : returnTo === 'profile' ? router.push('/profile') : setScreen('home')}
-    onSave={() => {
-      showToast('Avatar saved')
-      if (returnTo === 'settings') router.push('/profile?settings=1')
-      else if (returnTo === 'profile') router.push('/profile')
-      else setScreen('home')
-    }}
-  />
-  if(screen==='wins') return <Wins onBack={()=>setScreen('home')} toast={showToast} space={c.space} community={c.name} description={c.spaceDescription}/>
-  const goPoll=()=>{setTab('Feed');requestAnimationFrame(()=>setTimeout(()=>document.getElementById('community-poll')?.scrollIntoView({behavior:'smooth',block:'center'}),50))}
-  return <div className="px-[18px] pb-8">
-    <div className="relative -mx-[18px] h-[130px] overflow-hidden bg-[#394150]"><svg viewBox="0 0 390 130" preserveAspectRatio="xMidYMid slice" className="absolute size-full" aria-hidden="true"><rect width="390" height="130" fill="#394150"/>{Array.from({length:30},(_,i)=>{const x=(i%9)*52+(Math.floor(i/9)%2?26:0)-15,y=Math.floor(i/9)*44+6;return <polygon key={i} points={`${x},${y+12} ${x+20},${y} ${x+40},${y+12} ${x+40},${y+34} ${x+20},${y+46} ${x},${y+34}`} fill="none" stroke={i%5===0?'#F5A524':'#B4AA95'} strokeWidth="2" opacity=".8"/>})}</svg><Link href="/home" aria-label="Back to home" className="absolute left-[18px] top-2 grid size-14 place-items-center rounded-full bg-white"><ChevronLeft size={24}/></Link><span className="absolute right-[18px] top-4 rounded-full bg-[#FCE0E1] px-3 py-1 text-sm font-bold text-[#9E2328]">{c.live?'Live now':'Live in 2h'}</span></div>
-    <div className="relative -mt-[40px] flex items-end justify-between"><span className="rounded-[30px] bg-[#f4f4f4] p-2"><HexAvatar size={80} skin={c.skin} bg={c.bg}/></span><span className="rounded-full bg-[#e9f0ff] px-3 py-1 text-sm text-[#1556c0]">Fan Club</span></div>
-    <div className="mt-6"><h1 className="text-[24px] font-semibold">{c.name} <span className="text-base text-[#666]">⌄</span></h1><p className="mt-1 text-[15px] text-[#666]">{c.role} · {c.members} in the community</p></div>
-    {welcome&&<div className="mt-8 rounded-[24px] border border-[#f0cb79] bg-[#fde7b8] p-[18px]"><div className="flex items-start gap-3"><Star size={21} className="mt-1 shrink-0 text-[#b37b13]"/><div className="flex-1"><b className="text-[18px]">Welcome to {c.name}</b><p className="text-[15px] leading-[22px]">A note from {c.first}: {c.note}</p></div><button type="button" aria-label="Close welcome note" onClick={()=>setWelcome(false)}><X size={19}/></button></div><b className="mt-3 block text-[15px]">Start here</b><div className="mt-3 overflow-hidden rounded-[18px] bg-white/55 px-3">{([['Set your avatar',()=>setScreen('editor')],[`Say hi in ${c.space}`,()=>setScreen('wins')],['Vote in the poll',goPoll]] as const).map(([label,action])=><button key={label} type="button" onClick={action} className="flex h-[55px] w-full items-center gap-3 border-b border-[#edca86] text-left last:border-0"><span className="size-[27px] rounded-full border-2 border-[#e0a42f]"/><span className="flex-1">{label}</span><ChevronRight size={21} className="text-[#666]"/></button>)}</div></div>}
-    <div className="mt-[18px] rounded-[24px] bg-[#111] p-[18px] text-white"><div className="flex items-center justify-between"><div><p className="text-[14px] text-white/70">Your spot in the community</p><b className="text-[20px]">Level 4 · #14 top fan</b></div><span className="rounded-full bg-[#fde7b8] px-3 py-1 text-sm font-semibold text-[#6b4708]">♧ 6 days</span></div><div className="my-4 h-[11px] rounded-full bg-[#333]"><div className="h-full w-[64%] rounded-full bg-[#f5a524]"/></div><p className="text-[15px] text-white/70">180 XP to level 5</p></div>
-    <div className={`${card} mt-[18px] border-2 border-[#367bf5] p-[18px] shadow-[0_4px_0_#367bf5]`}><div className="flex justify-between text-sm"><b className="uppercase tracking-wide text-[#666]">Up next</b><span className="text-[#666]">{c.when}</span></div><div className="my-3 flex items-center gap-3"><div className="size-14 shrink-0 overflow-hidden rounded-xl"><CoverArt seed={c.cover} title={c.coverTitle} artist={c.creator}/></div><div><b className="text-[17px]">{c.next}</b><p className="text-[15px] text-[#666]">{c.going}</p></div></div>{c.live?<Link href={artisteSlug === 'dj-kilo' ? '/live?stream=kilo' : '/live?stream=funmi'} className="block w-full rounded-full bg-[#367bf5] py-3 text-center font-semibold text-white shadow-[0_4px_0_#285cba]">Watch live</Link>:<button type="button" onClick={()=>setRsvp(!rsvp)} className="w-full rounded-full bg-[#367bf5] py-3 font-semibold text-white shadow-[0_4px_0_#285cba]">{rsvp?'Going · reminder set':'RSVP'}</button>}</div>
-    <div className={`${card} mt-[18px] p-[18px]`}><div className="flex justify-between"><b>Today&apos;s quests</b><span className="text-[#666]">{vote===null?'0':'1'}/3</span></div>{[[`Vote in ${c.first}'s poll`,'+20 XP'],['Comment on the new post','+10 XP'],['Invite a friend to the community','+50 XP']].map(([label,xp])=><button key={label} type="button" onClick={label.startsWith('Vote')?goPoll:()=>showToast(label)} className="flex min-h-[58px] w-full items-center gap-3 py-3 text-left"><span className={`size-8 shrink-0 rounded-full ${label.startsWith('Vote')&&vote!==null?'bg-[#f5a524]':'bg-[#e4e4e4]'}`}/><span className="flex-1 text-[16px]">{label}</span><span className="rounded-full bg-[#fde7b8] px-3 py-1 text-sm">{xp}</span></button>)}</div>
-    <nav aria-label="Community sections" className="mt-[18px] flex gap-5 overflow-x-auto border-b border-[#ddd]">{tabs.map(item=><button key={item} type="button" onClick={()=>setTab(item)} className={`shrink-0 border-b-[3px] pb-3 text-[16px] ${tab===item?'border-[#111] font-semibold':'border-transparent font-semibold text-[#666]'}`}>{item}</button>)}</nav>
-    <div className="mt-[18px] space-y-[18px]">
-      {tab==='Feed'&&artisteSlug==='funmi-laughs'&&<FunmiFeed vote={vote} onVote={index=>{setVote(index);showToast('Vote recorded · +20 XP')}} onPeople={()=>setTab('People')} onUpgrade={()=>openModal('upgrade')} toast={showToast}/>}
-      {tab==='Feed'&&artisteSlug==='halo-house'&&<HaloFeed vote={vote} onVote={index=>{setVote(index);showToast('Vote recorded · +20 XP')}} onPeople={()=>setTab('People')} onUpgrade={()=>openModal('upgrade')} toast={showToast}/>}
-      {tab==='Feed'&&artisteSlug!=='funmi-laughs'&&artisteSlug!=='halo-house'&&<article id="community-poll" className={`${card} scroll-mt-24 p-4`}><div className="flex items-center gap-3"><HexAvatar size={40} skin={c.skin} bg={c.bg}/><div><b>{c.creator}</b><span className="block text-sm text-[#666]">Poll · ends in 2 days</span></div></div><h2 className="mt-3 font-semibold">{c.poll}</h2><div className="mt-3 space-y-2">{c.options.map((option,index)=><button key={option} type="button" aria-pressed={vote===index} onClick={()=>{setVote(index);showToast('Vote recorded · +20 XP')}} className="block w-full rounded-[17px] border border-[#ddd] p-4 text-left">{option}{vote!==null&&<span className="float-right">{[48,31,21][index]}%</span>}</button>)}</div><p className="mt-3 text-sm text-[#666]">283 votes</p></article>}
-      {tab==='Spaces'&&[[c.space,c.spaceDescription,'12 new',false],['Creator Q&A',`Ask ${c.first} and the community`,'5 new',false],['Feedback','Share your thoughts','Inner Circle',true],['Inner Circle Lounge',`Members-only chat with ${c.first}`,'Inner Circle',true]].map(([name,description,badge,locked],index)=><button key={String(name)} type="button" onClick={()=>index===0?setScreen('wins'):locked?openModal('upgrade'):showToast(`Opening ${name}`)} className={`${card} flex w-full items-center gap-3 p-4 text-left`}><span className="grid size-11 shrink-0 place-items-center rounded-[14px] bg-[#e9f0ff] text-[#367bf5]">{locked?<Lock size={19}/>:<MessageCircle size={19}/>}</span><span className="min-w-0 flex-1"><b>{name}</b><span className="block text-sm text-[#666]">{description}</span></span><span className="shrink-0 rounded-full bg-[#e9f0ff] px-2 py-1 text-xs text-[#2563d7]">{badge}</span></button>)}
-      {tab==='Store'&&<div className="grid grid-cols-2 gap-3">{[['Lagos Light (early release)','Exclusive music','₦2,500','₦2,000 members','Owned',1],['Halo Drum Kit Vol. 1','Beats and samples','₦12,000','₦9,000 members','Buy',3],['Drum Mixing Masterclass','Masterclass','₦25,000','Inner Circle','Unlock',1],['Halo House Tee','Merch','₦8,000','₦7,000 members','Buy',4]].map(([name,kind,price,member,action,seed])=><div key={name} className={`${card} min-w-0 p-2.5`}><div className="relative aspect-square overflow-hidden rounded-[16px]"><CoverArt seed={Number(seed)} title={String(name).toUpperCase()} artist="Ayo Halo"/>{action==='Owned'&&<span className="absolute left-2 top-2 rounded-full bg-[#fce0e1] px-2 py-1 text-xs font-bold text-red-700">Pre-order ends Friday</span>}</div><div className="p-1"><p className="mt-2 text-xs text-[#666]">{kind}</p><b className="block leading-tight">{name}</b><b className="mt-1 block text-sm">{price}</b><p className="text-xs text-[#666]">{member}</p></div><button type="button" onClick={()=>showToast(String(name))} className={`mt-2 w-full rounded-full border border-[#111] py-2.5 font-semibold ${action==='Owned'?'bg-white text-[#111]':'border-[#367bf5] bg-[#367bf5] text-white'}`}>{action}</button></div>)}</div>}
-      {tab==='Classes'&&<><div className="flex justify-between"><b className="text-xl">Classroom</b><span className="text-sm text-[#666]">3 masterclasses</span></div><div className="grid grid-cols-2 gap-3">{['Drum Mixing Masterclass','Vocal Mixing 101','First Beat'].map((name,index)=><button type="button" key={name} onClick={()=>showToast(index===1?'Unlocks at Level 5':name)} className={`${card} overflow-hidden text-left`}><div className="aspect-square overflow-hidden"><CoverArt seed={[1,4,3][index]} title={['DRUM MIXING','VOCAL MIXING','FIRST BEAT'][index]} artist="Ayo Halo"/></div><div className="p-3"><b>{name}</b><p className="mt-2 text-sm text-[#666]">{index===0?'6 lessons · 1h 8m':index===1?'5 lessons · 58 min':'3 lessons'}</p>{index===0?<><div className="mt-2 h-1.5 rounded-full bg-[#ddd]"><div className="h-full w-1/3 rounded-full bg-[#367bf5]"/></div><p className="mt-1 text-sm text-[#666]">33% done</p></>:index===1?<p className="mt-2 flex items-center gap-1 text-sm text-[#2563d7]"><Lock size={14}/>Unlocks at Level 5</p>:null}</div></button>)}</div></>}
-      {tab==='Lives'&&<><div className={`${card} border-2 border-[#367bf5] p-4`}><span className="rounded-full bg-[#fce0e1] px-3 py-1 text-sm text-red-700">Sat 8pm</span><h2 className="mt-4 font-semibold">Listening party: Lagos Light</h2><p className="my-3 text-sm text-[#666]">Inner Circle and ticket holders · gifting on</p><button type="button" onClick={()=>setRsvp(!rsvp)} className="w-full rounded-full bg-[#367bf5] py-3 text-white shadow-[0_4px_0_#285cba]">{rsvp?'✓ Going':'RSVP'}</button></div><b className="text-sm uppercase text-[#666]">Replays</b>{['Live #4','Behind the scenes','Q&A with Ayo'].map((name,index)=><button type="button" key={name} onClick={()=>showToast(`Playing replay: ${name}`)} className={`${card} flex w-full items-center gap-3 p-4 text-left`}><span className="size-16 shrink-0 overflow-hidden rounded-2xl"><CoverArt seed={[9,6,8][index]} title="REPLAY" artist="Ayo Halo"/></span><span className="flex-1"><b>{name}</b><span className="block text-sm text-[#666]">{['1h 12m','38m','54m'][index]}</span></span><Play size={20}/></button>)}</>}
-      {tab==='People'&&<><div className={`${card} p-4`}><b>{c.members} members</b>{[['1','Kay','Level 9','1450 XP'],['2','Bisi','Level 7','980 XP'],['3','Femi','Level 6','760 XP'],['4','Ada','Level 6','710 XP'],['5','Musa','Level 5','640 XP'],['14','Tobi (you)','Level 4','520 XP']].map(([rank,name,level,xp])=><div key={name} className="flex items-center gap-3 border-b border-[#ddd] py-4 last:border-0"><span className="w-5">{rank}</span><HexAvatar size={38} skin={skins[1]} bg={backgrounds[4]}/><span className="flex-1"><b>{name}</b><span className="block text-sm text-[#666]">{level}</span></span><span className="text-sm text-[#666]">{xp}</span></div>)}</div><p className="text-sm text-[#666]">Upgrade to Inner Circle to DM other members.</p></>}
+  const { user, isAuthenticated, isLoading: authLoading } = useHiveAuth()
+  const { showToast } = usePrototype()
+
+  const [screen, setScreen] = useState<'home' | 'editor' | 'space'>(searchParams.get('editAvatar') === '1' ? 'editor' : 'home')
+  const [selectedSpaceId, setSelectedSpaceId] = useState<string | null>(null)
+  const [tab, setTab] = useState<Tab>('Feed')
+  const [welcome, setWelcome] = useState(true)
+  const [upgradeOpen, setUpgradeOpen] = useState(false)
+  const [rsvp, setRsvp] = useState(false)
+
+  const publicQuery = useQuery({
+    queryKey: ['public-community', artisteSlug],
+    queryFn: () => communitiesApi.getCommunityBySlug(artisteSlug),
+  })
+
+  const cid = publicQuery.data?.community.id
+  const isMember = Boolean(isAuthenticated && publicQuery.data?.viewer?.is_member)
+
+  const membershipQuery = useQuery({
+    queryKey: ['membership', cid],
+    queryFn: () => membershipApi.getMembership(cid!),
+    enabled: Boolean(cid && isMember),
+  })
+
+  const spacesQuery = useQuery({
+    queryKey: ['spaces', cid],
+    queryFn: () => contentApi.listSpaces(cid!),
+    enabled: Boolean(cid && isMember),
+  })
+
+  const pollsQuery = useQuery({
+    queryKey: ['polls', cid],
+    queryFn: () => contentApi.listPolls(cid!),
+    enabled: Boolean(cid && isMember),
+  })
+
+  const feedQuery = useInfiniteQuery({
+    queryKey: ['feed', cid],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => contentApi.getFeed(cid!, { limit: 20, cursor: pageParam }),
+    getNextPageParam: last => last.next_cursor || undefined,
+    enabled: Boolean(cid && isMember),
+  })
+
+  const leaveMutation = useMutation({
+    mutationFn: () => membershipApi.leaveCommunity(cid!),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['public-community', artisteSlug] }),
+        queryClient.invalidateQueries({ queryKey: ['my-communities'] }),
+      ])
+      showToast('Left community.')
+      router.push('/home')
+    },
+    onError: error => showToast(getApiErrorMessage(error)),
+  })
+
+  const orderedSpaces = useMemo(
+    () => [...(spacesQuery.data?.data ?? [])].sort((a, b) => a.position - b.position),
+    [spacesQuery.data]
+  )
+  const activeSpace = orderedSpaces.find(s => s.id === selectedSpaceId) ?? null
+
+  if (publicQuery.isLoading || authLoading) {
+    return <div className="px-[18px] py-16 text-center text-sm text-muted">Loading community…</div>
+  }
+
+  if (publicQuery.isError || !publicQuery.data) {
+    return (
+      <div className="mx-auto max-w-[480px] space-y-4 px-[18px] py-16 text-center">
+        <h1 className="text-2xl font-bold">Community unavailable</h1>
+        <p className="text-sm text-muted">
+          {publicQuery.error ? getApiErrorMessage(publicQuery.error) : 'This community could not be found.'}
+        </p>
+        <div className="flex justify-center gap-2">
+          <Link href="/discover" className="rounded-full border border-line bg-surface px-4 py-2 text-sm font-bold">Discover</Link>
+          <button type="button" onClick={() => publicQuery.refetch()} className="rounded-full bg-accent px-4 py-2 text-sm font-bold text-white">Retry</button>
+        </div>
+      </div>
+    )
+  }
+
+  const { community, tiers, theme, rules, join_questions, viewer } = publicQuery.data
+  const cssVars = themeToCssVars(theme)
+  const orderedTiers = [...tiers].sort((a, b) => a.rank - b.rank)
+  const paidTiers = orderedTiers.filter(t => !t.is_free && t.prices.length > 0)
+
+  const refreshAllCommunityQueries = async () => {
+    if (!cid) return
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['public-community', artisteSlug] }),
+      queryClient.invalidateQueries({ queryKey: ['membership', cid] }),
+      queryClient.invalidateQueries({ queryKey: ['spaces', cid] }),
+      queryClient.invalidateQueries({ queryKey: ['feed', cid] }),
+      queryClient.invalidateQueries({ queryKey: ['polls', cid] }),
+      queryClient.invalidateQueries({ queryKey: ['space-posts', cid] }),
+    ])
+  }
+
+  if (!isMember) {
+    return (
+      <div style={cssVars}>
+        <GuestHivePreview slug={artisteSlug} data={publicQuery.data} isAuthenticated={isAuthenticated} />
+      </div>
+    )
+  }
+
+  if (screen === 'editor') {
+    return (
+      <div style={cssVars}>
+        <AvatarEditor
+          community={community.name}
+          onBack={() => returnTo === 'settings' ? router.push('/profile?settings=1') : returnTo === 'profile' ? router.push('/profile') : setScreen('home')}
+          onSave={() => {
+            showToast('Avatar saved')
+            if (returnTo === 'settings') router.push('/profile?settings=1')
+            else if (returnTo === 'profile') router.push('/profile')
+            else setScreen('home')
+          }}
+        />
+      </div>
+    )
+  }
+
+  const membership = membershipQuery.data
+  const isStaff = Boolean(viewer?.role && ['owner', 'admin', 'moderator'].includes(viewer.role))
+  const canAdminPoll = Boolean(viewer?.role && ['owner', 'admin'].includes(viewer.role))
+  const isMuted = membership?.status === 'muted'
+
+  if (screen === 'space' && activeSpace && cid) {
+    return (
+      <div style={cssVars}>
+        <SpaceDetailView
+          space={activeSpace}
+          communityId={cid}
+          communityName={community.name}
+          currentUserId={user?.id}
+          isStaff={isStaff}
+          isMuted={isMuted}
+          onBack={() => setScreen('home')}
+          onUpgrade={() => setUpgradeOpen(true)}
+        />
+        <MembershipSheet
+          community={community}
+          tiers={orderedTiers}
+          viewer={viewer}
+          rules={rules}
+          joinQuestions={join_questions}
+          onSubscribed={refreshAllCommunityQueries}
+          open={upgradeOpen}
+          onOpenChange={setUpgradeOpen}
+        />
+      </div>
+    )
+  }
+
+  const pinnedPosts = feedQuery.data?.pages[0]?.pinned ?? []
+  const feedPosts = feedQuery.data?.pages.flatMap(p => p.data) ?? []
+  const polls = pollsQuery.data?.data ?? []
+  const goPoll = () => {
+    setTab('Feed')
+    requestAnimationFrame(() => setTimeout(() => document.getElementById('community-poll')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50))
+  }
+
+  return (
+    <div style={cssVars} className="px-[18px] pb-8">
+      <div className="relative -mx-[18px] h-[130px] overflow-hidden bg-[#394150]">
+        <svg viewBox="0 0 390 130" preserveAspectRatio="xMidYMid slice" className="absolute size-full" aria-hidden="true">
+          <rect width="390" height="130" fill="#394150" />
+          {Array.from({ length: 30 }, (_, i) => {
+            const x = (i % 9) * 52 + (Math.floor(i / 9) % 2 ? 26 : 0) - 15
+            const y = Math.floor(i / 9) * 44 + 6
+            return <polygon key={i} points={`${x},${y + 12} ${x + 20},${y} ${x + 40},${y + 12} ${x + 40},${y + 34} ${x + 20},${y + 46} ${x},${y + 34}`} fill="none" stroke={i % 5 === 0 ? '#F5A524' : '#B4AA95'} strokeWidth="2" opacity=".8" />
+          })}
+        </svg>
+        <Link href="/home" aria-label="Back to home" className="absolute left-[18px] top-2 grid size-14 place-items-center rounded-full bg-white">
+          <ChevronLeft size={24} />
+        </Link>
+        {viewer?.role && (
+          <span className="absolute right-[18px] top-4 rounded-full bg-[#e9f0ff] px-3 py-1 text-xs font-bold capitalize text-[#1556c0]">
+            {viewer.role}
+          </span>
+        )}
+      </div>
+
+      <div className="relative -mt-[40px] flex items-end justify-between">
+        <span className="rounded-[30px] bg-[#f4f4f4] p-2">
+          <HexAvatar size={80} skin={skins[0]} bg={backgrounds[1]} />
+        </span>
+        <div className="flex items-center gap-2">
+          <span className="rounded-full bg-[#e9f0ff] px-3 py-1 text-sm text-[#1556c0]">
+            {membership?.tier.name ?? 'Member'}
+          </span>
+          {paidTiers.length > 0 && (membership?.tier.rank ?? 0) === 0 && (
+            <button
+              type="button"
+              onClick={() => setUpgradeOpen(true)}
+              className="rounded-full bg-accent px-3 py-1 text-xs font-bold text-white"
+            >
+              Upgrade
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="mt-6 flex items-start justify-between gap-2">
+        <div>
+          <h1 className="text-[24px] font-semibold">{community.name}</h1>
+          <p className="mt-1 text-[15px] capitalize text-[#666]">
+            {community.category} · {community.member_count.toLocaleString()} {community.member_word}
+          </p>
+        </div>
+        {viewer?.role !== 'owner' && (
+          <button
+            type="button"
+            disabled={leaveMutation.isPending}
+            onClick={() => leaveMutation.mutate()}
+            className="rounded-full border border-line px-3 py-1.5 text-xs font-semibold text-muted hover:text-destructive"
+          >
+            {leaveMutation.isPending ? 'Leaving…' : 'Leave'}
+          </button>
+        )}
+      </div>
+
+      {isMuted && (
+        <div role="alert" className="mt-4 rounded-[18px] border border-honey/40 bg-honey-soft p-3 text-xs font-semibold text-[#6b4708]">
+          Your account is currently muted in {community.name}. You can read posts, but posting and commenting are paused.
+        </div>
+      )}
+
+      {welcome && (
+        <div className="mt-8 rounded-[24px] border border-[#f0cb79] bg-[#fde7b8] p-[18px]">
+          <div className="flex items-start gap-3">
+            <Star size={21} className="mt-1 shrink-0 text-[#b37b13]" />
+            <div className="flex-1">
+              <b className="text-[18px]">Welcome to {community.name}</b>
+              <p className="text-[15px] leading-[22px]">{community.tagline || community.about || 'Glad to have you here.'}</p>
+            </div>
+            <button type="button" aria-label="Close welcome note" onClick={() => setWelcome(false)}><X size={19} /></button>
+          </div>
+          <b className="mt-3 block text-[15px]">Start here</b>
+          <div className="mt-3 overflow-hidden rounded-[18px] bg-white/55 px-3">
+            {([
+              ['Set your avatar', () => setScreen('editor')],
+              ['Explore community spaces', () => setTab('Spaces')],
+              ...(polls.length > 0 ? [['Vote in the latest poll', goPoll] as const] : []),
+            ] as const).map(([label, action]) => (
+              <button key={label} type="button" onClick={action} className="flex h-[55px] w-full items-center gap-3 border-b border-[#edca86] text-left last:border-0">
+                <span className="size-[27px] rounded-full border-2 border-[#e0a42f]" />
+                <span className="flex-1">{label}</span>
+                <ChevronRight size={21} className="text-[#666]" />
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {membership && (
+        <div className="mt-[18px] rounded-[24px] bg-[#111] p-[18px] text-white">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-[14px] text-white/70">Your spot in {community.name}</p>
+              <b className="text-[20px]">Level {membership.level} · {membership.tier.name}</b>
+            </div>
+            <span className="rounded-full bg-[#fde7b8] px-3 py-1 text-sm font-semibold text-[#6b4708]">
+              {membership.streak_days}d streak
+            </span>
+          </div>
+          <div className="my-4 h-[11px] rounded-full bg-[#333]">
+            <div className="h-full rounded-full bg-[#f5a524]" style={{ width: `${Math.min(100, Math.max(10, membership.xp % 100))}%` }} />
+          </div>
+          <p className="text-[15px] text-white/70">{membership.xp.toLocaleString()} XP total</p>
+        </div>
+      )}
+
+      <nav aria-label="Community sections" className="mt-[18px] flex gap-5 overflow-x-auto border-b border-[#ddd]">
+        {tabs.map(item => (
+          <button
+            key={item}
+            type="button"
+            onClick={() => setTab(item)}
+            className={`shrink-0 border-b-[3px] pb-3 text-[16px] ${tab === item ? 'border-[#111] font-semibold' : 'border-transparent font-semibold text-[#666]'}`}
+          >
+            {item}
+          </button>
+        ))}
+      </nav>
+
+      <div className="mt-[18px] space-y-[18px]">
+        {tab === 'Feed' && (
+          <>
+            {polls.map((poll, idx) => (
+              <div key={poll.id} id={idx === 0 ? 'community-poll' : undefined} className="scroll-mt-24">
+                <PollCard poll={poll} canAdminPoll={canAdminPoll} />
+              </div>
+            ))}
+
+            {feedQuery.isLoading ? (
+              <div className={`${card} p-6 text-center text-sm text-muted`}>Loading feed…</div>
+            ) : feedQuery.isError ? (
+              <div className={`${card} space-y-2 p-6 text-center`}>
+                <p className="text-sm text-destructive">{getApiErrorMessage(feedQuery.error)}</p>
+                <button type="button" onClick={() => feedQuery.refetch()} className="text-sm font-bold underline">Retry</button>
+              </div>
+            ) : pinnedPosts.length === 0 && feedPosts.length === 0 && polls.length === 0 ? (
+              <div className={`${card} p-6 text-center text-sm text-muted`}>
+                No posts in {community.name} yet. Open a space to share the first post!
+              </div>
+            ) : (
+              <>
+                {pinnedPosts.map(post => (
+                  <PostCard
+                    key={`pin-${post.id}`}
+                    post={post}
+                    currentUserId={user?.id}
+                    isStaff={isStaff}
+                    isMuted={isMuted}
+                    onUpgrade={() => setUpgradeOpen(true)}
+                  />
+                ))}
+                {feedPosts.map(post => (
+                  <PostCard
+                    key={post.id}
+                    post={post}
+                    currentUserId={user?.id}
+                    isStaff={isStaff}
+                    isMuted={isMuted}
+                    onUpgrade={() => setUpgradeOpen(true)}
+                  />
+                ))}
+                {feedQuery.hasNextPage && (
+                  <button
+                    type="button"
+                    disabled={feedQuery.isFetchingNextPage}
+                    onClick={() => feedQuery.fetchNextPage()}
+                    className="w-full rounded-full border border-line bg-surface py-3 text-sm font-bold"
+                  >
+                    {feedQuery.isFetchingNextPage ? 'Loading more…' : 'Load more'}
+                  </button>
+                )}
+              </>
+            )}
+          </>
+        )}
+
+        {tab === 'Spaces' && (
+          spacesQuery.isLoading ? (
+            <div className={`${card} p-6 text-center text-sm text-muted`}>Loading spaces…</div>
+          ) : spacesQuery.isError ? (
+            <div className={`${card} space-y-2 p-6 text-center`}>
+              <p className="text-sm text-destructive">{getApiErrorMessage(spacesQuery.error)}</p>
+              <button type="button" onClick={() => spacesQuery.refetch()} className="text-sm font-bold underline">Retry</button>
+            </div>
+          ) : orderedSpaces.length === 0 ? (
+            <div className={`${card} p-6 text-center text-sm text-muted`}>No spaces created yet.</div>
+          ) : (
+            orderedSpaces.map(space => (
+              <button
+                key={space.id}
+                type="button"
+                onClick={() => {
+                  if (space.locked) {
+                    setUpgradeOpen(true)
+                  } else {
+                    setSelectedSpaceId(space.id)
+                    setScreen('space')
+                  }
+                }}
+                className={`${card} flex w-full items-center gap-3 p-4 text-left`}
+              >
+                <span className="grid size-11 shrink-0 place-items-center rounded-[14px] bg-[#e9f0ff] text-[#367bf5]">
+                  {space.locked ? <Lock size={19} /> : <MessageCircle size={19} />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <b>{space.name}</b>
+                  <span className="block text-sm text-[#666]">{space.description || `${space.type} space`}</span>
+                </span>
+                <span className="shrink-0 rounded-full bg-[#e9f0ff] px-2 py-1 text-xs text-[#2563d7]">
+                  {space.locked ? `Tier ${space.min_tier_rank}+` : space.type}
+                </span>
+              </button>
+            ))
+          )
+        )}
+
+        {tab === 'Store' && (
+          <div className={`${card} p-6 text-center space-y-2`}>
+            <b>{community.name} Store</b>
+            <p className="text-sm text-muted">Digital drops and merchandise for {community.name} will appear here.</p>
+          </div>
+        )}
+
+        {tab === 'Classes' && (
+          <div className={`${card} p-6 text-center space-y-2`}>
+            <b>{community.name} Classroom</b>
+            <p className="text-sm text-muted">Courses and masterclasses will appear here.</p>
+          </div>
+        )}
+
+        {tab === 'Lives' && (
+          <>
+            <div className={`${card} border-2 border-[#367bf5] p-4`}>
+              <span className="rounded-full bg-[#fce0e1] px-3 py-1 text-sm text-red-700">Upcoming</span>
+              <h2 className="mt-4 font-semibold">{community.name} live session</h2>
+              <p className="my-3 text-sm text-[#666]">Community live sessions &amp; Q&amp;As</p>
+              <button type="button" onClick={() => setRsvp(!rsvp)} className="w-full rounded-full bg-[#367bf5] py-3 text-white shadow-[0_4px_0_#285cba]">
+                {rsvp ? '✓ Going' : 'RSVP'}
+              </button>
+            </div>
+            <b className="block text-sm uppercase text-[#666]">Replays</b>
+            {['Live replay #1', 'Behind the scenes'].map((name, index) => (
+              <button key={name} type="button" onClick={() => showToast(`Playing replay: ${name}`)} className={`${card} flex w-full items-center gap-3 p-4 text-left`}>
+                <span className="size-16 shrink-0 overflow-hidden rounded-2xl"><CoverArt seed={[9, 6][index]} title="REPLAY" artist={community.name} /></span>
+                <span className="flex-1"><b>{name}</b><span className="block text-sm text-[#666]">{['1h 12m', '38m'][index]}</span></span>
+                <Play size={20} />
+              </button>
+            ))}
+          </>
+        )}
+
+        {tab === 'People' && (
+          <div className={`${card} p-4 space-y-2`}>
+            <b>{community.member_count.toLocaleString()} {community.member_word}</b>
+            <p className="text-sm text-[#666]">
+              You are on <b>{membership?.tier.name ?? 'Free'}</b> · Level {membership?.level ?? 1} ({membership?.xp ?? 0} XP).
+            </p>
+            {paidTiers.length > 0 && (
+              <button type="button" onClick={() => setUpgradeOpen(true)} className="mt-2 rounded-full bg-accent px-4 py-2 text-xs font-bold text-white">
+                Explore membership tiers
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      <MembershipSheet
+        community={community}
+        tiers={orderedTiers}
+        viewer={viewer}
+        rules={rules}
+        joinQuestions={join_questions}
+        onSubscribed={refreshAllCommunityQueries}
+        open={upgradeOpen}
+        onOpenChange={setUpgradeOpen}
+      />
     </div>
-  </div>
+  )
 }
 
 export default function HivePage({ params }: { params: Promise<{ artisteSlug: string }> }) {

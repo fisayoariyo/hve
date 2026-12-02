@@ -3,6 +3,7 @@
 import { Suspense, useState } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, ChevronRight, CreditCard, MessageCircle, Music2, Radio, Search, Settings, Shirt, Star, Ticket } from 'lucide-react'
 import { useTheme } from 'next-themes'
 import { HexAvatar } from '@/components/hive/PrototypeSVGs'
@@ -10,13 +11,65 @@ import { FanPaymentAlert } from '@/components/hive/FanPaymentAlert'
 import { Switch } from '@/components/ui/switch'
 import { usePrototype } from '@/lib/prototype-state'
 import { FanInbox } from '@/components/hive/FanInbox'
+import { useHiveAuth } from '@/lib/hive-auth'
+import { getApiErrorMessage, isApiError, meApi, membershipApi } from '@/lib/api'
+
+const AVATAR_SWATCHES = [
+  { skin: '#8D5524', bg: '#FDE7B8' },
+  { skin: '#C68642', bg: '#CDEFE0' },
+  { skin: '#F2B68A', bg: '#F9D3E4' },
+  { skin: '#5A3A22', bg: '#D6E4FD' },
+]
 
 function ProfileContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
+  const queryClient = useQueryClient()
   const view = searchParams.get('view') ?? (searchParams.get('settings') === '1' ? 'settings' : 'profile')
   const { theme, setTheme } = useTheme()
   const { state } = usePrototype()
+  const { user, setUser, isAuthenticated, refreshAuth } = useHiveAuth()
+
+  // Live API queries
+  const myCommunitiesQuery = useQuery({
+    queryKey: ['my-communities'],
+    queryFn: membershipApi.listMyCommunities,
+    enabled: isAuthenticated,
+  })
+
+  const sessionsQuery = useQuery({
+    queryKey: ['my-sessions'],
+    queryFn: meApi.listSessions,
+    enabled: isAuthenticated && view === 'settings',
+  })
+
+  // Account settings form state (null drafts fall back to live user values)
+  const [displayNameDraft, setDisplayNameDraft] = useState<string | null>(null)
+  const [usernameDraft, setUsernameDraft] = useState<string | null>(null)
+  const [bioDraft, setBioDraft] = useState<string | null>(null)
+  const [cityDraft, setCityDraft] = useState<string | null>(null)
+  const [emailInputDraft, setEmailInputDraft] = useState<string | null>(null)
+  const displayName = displayNameDraft ?? user?.display_name ?? ''
+  const username = usernameDraft ?? user?.username ?? ''
+  const bio = bioDraft ?? user?.bio ?? ''
+  const city = cityDraft ?? user?.city ?? ''
+  const emailInput = emailInputDraft ?? user?.email ?? ''
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+
+  const [savingProfile, setSavingProfile] = useState(false)
+  const [profileNotice, setProfileNotice] = useState('')
+  const [profileError, setProfileError] = useState('')
+
+  const [savingEmail, setSavingEmail] = useState(false)
+  const [emailNotice, setEmailNotice] = useState('')
+  const [emailError, setEmailError] = useState('')
+
+  const [savingPassword, setSavingPassword] = useState(false)
+  const [passwordNotice, setPasswordNotice] = useState('')
+  const [passwordError, setPasswordError] = useState('')
+
+  // Existing local UI preferences (no backend endpoints in openapi.yaml)
   const [notificationSettings, setNotificationSettings] = useState([true, true, true, true, false, true])
   const [privacySettings, setPrivacySettings] = useState([true, true, false])
   const [lowData, setLowData] = useState(false)
@@ -26,11 +79,83 @@ function ProfileContent() {
   const [memberFilter, setMemberFilter] = useState('all')
   const [selectedMember, setSelectedMember] = useState<string | null>(null)
   const goToView = (nextView: string) => router.push(nextView === 'profile' ? '/profile' : `/profile?view=${nextView}`)
-  const communities = [
-    { slug: 'halo-house', name: 'Halo House', tier: 'Fan Club', skin: '#8D5524', bg: '#FDE7B8' },
-    { slug: 'coach-remi', name: 'Coach Remi', tier: 'Inner Circle', skin: '#C68642', bg: '#CDEFE0' },
-    { slug: 'funmi-laughs', name: 'Funmi Laughs', tier: 'Fan Club', skin: '#F2B68A', bg: '#F9D3E4' },
-  ]
+
+  const saveAccountProfile = async (event: React.FormEvent) => {
+    event.preventDefault()
+    setSavingProfile(true)
+    setProfileNotice('')
+    setProfileError('')
+    try {
+      const updated = await meApi.updateMe({
+        display_name: displayName.trim() || undefined,
+        username: username.trim().replace(/^@/, '') || undefined,
+        bio: bio.trim(),
+        city: city.trim(),
+      })
+      setUser(updated)
+      setDisplayNameDraft(null)
+      setUsernameDraft(null)
+      setBioDraft(null)
+      setCityDraft(null)
+      setProfileNotice('Profile saved.')
+    } catch (err) {
+      if (isApiError(err) && Object.keys(err.fieldErrors).length > 0) {
+        setProfileError(Object.values(err.fieldErrors)[0])
+      } else {
+        setProfileError(getApiErrorMessage(err, 'Could not save profile.'))
+      }
+    } finally {
+      setSavingProfile(false)
+    }
+  }
+
+  const sendEmailVerification = async () => {
+    const trimmed = emailInput.trim()
+    if (!trimmed) return
+    setSavingEmail(true)
+    setEmailNotice('')
+    setEmailError('')
+    try {
+      await meApi.requestEmail({ email: trimmed })
+      setEmailNotice('Verification link sent to your new email address.')
+    } catch (err) {
+      setEmailError(getApiErrorMessage(err, 'Could not update email.'))
+    } finally {
+      setSavingEmail(false)
+    }
+  }
+
+  const submitPasswordChange = async (event: React.FormEvent) => {
+    event.preventDefault()
+    setSavingPassword(true)
+    setPasswordNotice('')
+    setPasswordError('')
+    try {
+      await meApi.changePassword({
+        current_password: user?.has_password ? currentPassword : undefined,
+        new_password: newPassword,
+      })
+      setCurrentPassword('')
+      setNewPassword('')
+      setPasswordNotice('Password updated. Other devices have been signed out.')
+      await refreshAuth()
+      void queryClient.invalidateQueries({ queryKey: ['my-sessions'] })
+    } catch (err) {
+      setPasswordError(getApiErrorMessage(err, 'Could not update password.'))
+    } finally {
+      setSavingPassword(false)
+    }
+  }
+
+  const handleRevokeSession = async (id: string) => {
+    try {
+      await meApi.revokeSession(id)
+      void queryClient.invalidateQueries({ queryKey: ['my-sessions'] })
+    } catch (err) {
+      setProfileError(getApiErrorMessage(err, 'Could not revoke session.'))
+    }
+  }
+
   const directoryMembers = [
     { name: 'Tobi Adeyemi', bio: 'Producer from Surulere', city: 'Lagos', tier: 'Inner Circle', level: 'Regular', moderator: false },
     { name: 'Kemi Bello', bio: 'Mixing engineer in training', city: 'Abuja', tier: 'Fan Club', level: 'Legend', moderator: false },
@@ -38,24 +163,6 @@ function ProfileContent() {
     { name: 'Ada Nwosu', bio: 'Songwriter', city: 'Port Harcourt', tier: 'Inner Circle', level: 'Regular', moderator: false },
     { name: 'Femi Lawal', bio: 'Beat maker', city: 'Accra', tier: 'Fan Club', level: 'Newbie', moderator: false },
     { name: 'Bisi Ade', bio: 'DJ on weekends', city: 'London', tier: 'Fan Club', level: 'Legend', moderator: false },
-    { name: 'Tolu Akin', bio: 'Producer from Surulere', city: 'Lagos', tier: 'Inner Circle', level: 'Insider', moderator: false },
-    { name: 'Zara Musa', bio: 'Mixing engineer in training', city: 'Abuja', tier: 'Inner Circle', level: 'Regular', moderator: false },
-    { name: 'Obi Eze', bio: 'Bedroom producer, big dreams', city: 'Ibadan', tier: 'Fan Club', level: 'Newbie', moderator: false },
-    { name: 'Lola Fash', bio: 'Songwriter', city: 'Lagos', tier: 'Fan Club', level: 'Regular', moderator: false },
-    { name: 'Kay Martins', bio: 'Beat maker', city: 'Lagos', tier: 'Fan Club', level: 'Insider', moderator: false },
-    { name: 'Seyi Balogun', bio: 'DJ on weekends', city: 'Abuja', tier: 'Fan Club', level: 'Legend', moderator: false },
-    { name: 'Ngozi Obi', bio: 'Producer from Surulere', city: 'Ibadan', tier: 'Fan Club', level: 'Regular', moderator: false },
-    { name: 'Tunde Bakare', bio: 'Mixing engineer in training', city: 'Port Harcourt', tier: 'Fan Club', level: 'Insider', moderator: false },
-    { name: 'Amaka Ibe', bio: 'Bedroom producer, big dreams', city: 'Accra', tier: 'Fan Club', level: 'Newbie', moderator: false },
-    { name: 'Chidi Okafor', bio: 'Songwriter', city: 'London', tier: 'Fan Club', level: 'Regular', moderator: false },
-    { name: 'Halima Sani', bio: 'Beat maker', city: 'Lagos', tier: 'Inner Circle', level: 'Insider', moderator: false },
-    { name: 'Bayo Aina', bio: 'DJ on weekends', city: 'Abuja', tier: 'Inner Circle', level: 'Legend', moderator: false },
-    { name: 'Yemi Cole', bio: 'Producer from Surulere', city: 'Ibadan', tier: 'Inner Circle', level: 'Regular', moderator: false },
-    { name: 'Ife Dada', bio: 'Mixing engineer in training', city: 'Port Harcourt', tier: 'Fan Club', level: 'Insider', moderator: false },
-    { name: 'Musa Bello', bio: 'Bedroom producer, big dreams', city: 'Accra', tier: 'Fan Club', level: 'Newbie', moderator: false },
-    { name: 'Funke Ajayi', bio: 'Songwriter', city: 'London', tier: 'Fan Club', level: 'Regular', moderator: false },
-    { name: 'Ebuka Nnadi', bio: 'Beat maker', city: 'Lagos', tier: 'Fan Club', level: 'Insider', moderator: false },
-    { name: 'Rita Uche', bio: 'DJ on weekends', city: 'Abuja', tier: 'Fan Club', level: 'Legend', moderator: false },
   ]
   const matchingMembers = directoryMembers.filter(member => {
     const matchesText = `${member.name} ${member.bio} ${member.city}`.toLowerCase().includes(memberQuery.toLowerCase())
@@ -67,9 +174,11 @@ function ProfileContent() {
   })
 
   if (view === 'messages') {
-    return <div className="space-y-4 px-4 py-5">
-      <FanInbox />
-    </div>
+    return (
+      <div className="space-y-4 px-4 py-5">
+        <FanInbox />
+      </div>
+    )
   }
 
   if (view === 'notifications') {
@@ -121,7 +230,7 @@ function ProfileContent() {
         <div className="flex justify-center gap-2"><span className="rounded-full bg-honey-soft px-3 py-1 text-xs font-bold">{selected.tier}</span><span className="rounded-full bg-soft px-3 py-1 text-xs font-bold">{selected.level}</span></div>
         <button type="button" onClick={() => goToView('messages')} className="h-11 w-full rounded-full bg-accent font-bold text-white">Message</button>
       </section> : <>
-        <p className="text-sm text-muted">1,284 people in Halo House</p>
+        <p className="text-sm text-muted">Community directory</p>
         <label className="flex h-12 items-center gap-2 rounded-full border border-line bg-surface px-4">
           <Search size={18} className="text-muted" />
           <input type="search" value={memberQuery} onChange={event => setMemberQuery(event.target.value)} placeholder="Search by name, city or skill" aria-label="Search members" className="min-w-0 flex-1 bg-transparent text-sm outline-none" />
@@ -142,6 +251,7 @@ function ProfileContent() {
   }
 
   if (view === 'settings') {
+    const sessions = sessionsQuery.data?.data ?? []
     return (
       <div className="space-y-4 px-4 py-5">
         <div className="flex min-h-14 items-center gap-3">
@@ -158,23 +268,150 @@ function ProfileContent() {
 
         <section className="rounded-[24px] border border-line bg-surface px-4 py-4">
           <h2 className="text-[13px] font-extrabold uppercase tracking-wide text-muted">ACCOUNT</h2>
-          <div className="mt-3 space-y-3">
+          <form onSubmit={e => void saveAccountProfile(e)} className="mt-3 space-y-3">
             <label className="block text-[13px] text-muted">
               Display name
-              <input defaultValue="Tobi" className="mt-1.5 h-[46px] w-full rounded-[12px] border border-line bg-surface px-4 text-[15px] text-ink outline-none focus:border-accent" />
+              <input
+                value={displayName}
+                onChange={e => setDisplayNameDraft(e.target.value)}
+                maxLength={60}
+                className="mt-1.5 h-[46px] w-full rounded-[12px] border border-line bg-surface px-4 text-[15px] text-ink outline-none focus:border-accent"
+              />
             </label>
             <label className="block text-[13px] text-muted">
               Username
-              <input defaultValue="@tobi" className="mt-1.5 h-[46px] w-full rounded-[12px] border border-line bg-surface px-4 text-[15px] text-ink outline-none focus:border-accent" />
+              <input
+                value={username}
+                onChange={e => setUsernameDraft(e.target.value)}
+                placeholder="username"
+                className="mt-1.5 h-[46px] w-full rounded-[12px] border border-line bg-surface px-4 text-[15px] text-ink outline-none focus:border-accent"
+              />
             </label>
             <label className="block text-[13px] text-muted">
-              Email
-              <input type="email" defaultValue="tobi@example.com" className="mt-1.5 h-[46px] w-full rounded-[12px] border border-line bg-surface px-4 text-[15px] text-ink outline-none focus:border-accent" />
+              Bio
+              <input
+                value={bio}
+                onChange={e => setBioDraft(e.target.value)}
+                maxLength={280}
+                placeholder="Tell communities about yourself"
+                className="mt-1.5 h-[46px] w-full rounded-[12px] border border-line bg-surface px-4 text-[15px] text-ink outline-none focus:border-accent"
+              />
             </label>
-            <button type="button" onClick={() => router.push('/funmi-laughs/hive?editAvatar=1&returnTo=settings')} className="mt-1 rounded-full border border-ink px-5 py-2.5 text-[14px] font-semibold shadow-[0_3px_0_var(--ink)]">
-              Edit avatar
+            <label className="block text-[13px] text-muted">
+              City
+              <input
+                value={city}
+                onChange={e => setCityDraft(e.target.value)}
+                maxLength={80}
+                placeholder="Lagos"
+                className="mt-1.5 h-[46px] w-full rounded-[12px] border border-line bg-surface px-4 text-[15px] text-ink outline-none focus:border-accent"
+              />
+            </label>
+            {profileError && <p role="alert" className="text-xs font-semibold text-red">{profileError}</p>}
+            {profileNotice && <p role="status" className="text-xs font-semibold text-good">{profileNotice}</p>}
+            <button
+              type="submit"
+              disabled={savingProfile}
+              className="mt-1 rounded-full bg-accent px-5 py-2.5 text-[14px] font-semibold text-white shadow-[0_3px_0_var(--accent-deep)] disabled:opacity-60"
+            >
+              {savingProfile ? 'Saving…' : 'Save profile'}
             </button>
+          </form>
+
+          <div className="mt-4 border-t border-line pt-4 space-y-2">
+            <label className="block text-[13px] text-muted">
+              Email {user?.email_verified ? <span className="ml-1 text-good font-bold">· Verified</span> : user?.email ? <span className="ml-1 text-honey font-bold">· Unverified</span> : null}
+              <div className="mt-1.5 flex gap-2">
+                <input
+                  type="email"
+                  value={emailInput}
+                  onChange={e => setEmailInputDraft(e.target.value)}
+                  placeholder="you@example.com"
+                  className="h-[46px] min-w-0 flex-1 rounded-[12px] border border-line bg-surface px-4 text-[15px] text-ink outline-none focus:border-accent"
+                />
+                <button
+                  type="button"
+                  disabled={savingEmail || !emailInput.trim()}
+                  onClick={() => void sendEmailVerification()}
+                  className="shrink-0 rounded-[12px] border border-ink px-4 text-xs font-bold disabled:opacity-50"
+                >
+                  {savingEmail ? 'Sending…' : 'Verify'}
+                </button>
+              </div>
+            </label>
+            {emailError && <p role="alert" className="text-xs font-semibold text-red">{emailError}</p>}
+            {emailNotice && <p role="status" className="text-xs font-semibold text-good">{emailNotice}</p>}
           </div>
+
+          <form onSubmit={e => void submitPasswordChange(e)} className="mt-4 border-t border-line pt-4 space-y-2.5">
+            <h3 className="text-[12px] font-extrabold uppercase tracking-wide text-muted">
+              {user?.has_password ? 'Change password' : 'Set password'}
+            </h3>
+            {user?.has_password && (
+              <input
+                type="password"
+                value={currentPassword}
+                onChange={e => setCurrentPassword(e.target.value)}
+                placeholder="Current password"
+                required
+                className="h-[44px] w-full rounded-[12px] border border-line bg-surface px-4 text-sm text-ink outline-none focus:border-accent"
+              />
+            )}
+            <input
+              type="password"
+              value={newPassword}
+              onChange={e => setNewPassword(e.target.value)}
+              placeholder="New password (8+ chars)"
+              minLength={8}
+              maxLength={128}
+              required
+              className="h-[44px] w-full rounded-[12px] border border-line bg-surface px-4 text-sm text-ink outline-none focus:border-accent"
+            />
+            {passwordError && <p role="alert" className="text-xs font-semibold text-red">{passwordError}</p>}
+            {passwordNotice && <p role="status" className="text-xs font-semibold text-good">{passwordNotice}</p>}
+            <button
+              type="submit"
+              disabled={savingPassword}
+              className="rounded-full border border-ink px-5 py-2 text-xs font-bold shadow-[0_2px_0_var(--ink)] disabled:opacity-50"
+            >
+              {savingPassword ? 'Updating…' : user?.has_password ? 'Update password' : 'Set password'}
+            </button>
+          </form>
+        </section>
+
+        <section className="rounded-[24px] border border-line bg-surface px-4 py-4">
+          <h2 className="text-[13px] font-extrabold uppercase tracking-wide text-muted">SIGNED-IN DEVICES</h2>
+          {sessionsQuery.isLoading ? (
+            <p className="mt-2 text-xs text-muted">Loading devices…</p>
+          ) : sessionsQuery.isError ? (
+            <p className="mt-2 text-xs text-red">{getApiErrorMessage(sessionsQuery.error)}</p>
+          ) : sessions.length === 0 ? (
+            <p className="mt-2 text-xs text-muted">No active device sessions found.</p>
+          ) : (
+            <div className="mt-2 divide-y divide-line">
+              {sessions.map(session => (
+                <div key={session.id} className="flex items-center gap-3 py-3">
+                  <div className="min-w-0 flex-1">
+                    <b className="block truncate text-sm">
+                      {session.client.toUpperCase()} {session.current ? '· This device' : ''}
+                    </b>
+                    <span className="block truncate text-xs text-muted">
+                      {session.ip} · {session.user_agent}
+                    </span>
+                  </div>
+                  {!session.current && (
+                    <button
+                      type="button"
+                      onClick={() => void handleRevokeSession(session.id)}
+                      className="shrink-0 rounded-full border border-line px-3 py-1.5 text-xs font-bold text-destructive"
+                    >
+                      Sign out
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </section>
 
         <section className="rounded-[24px] border border-line bg-surface px-4 py-4">
@@ -254,16 +491,18 @@ function ProfileContent() {
             </Link>
           </div>
         </section>
-
-        <button type="button" className="h-[52px] w-full rounded-full border border-ink bg-surface text-[15px] font-extrabold shadow-[0_4px_0_var(--ink)]">
-          Download my data
-        </button>
-        <button type="button" className="h-11 w-full text-[15px] font-bold text-destructive">
-          Delete account
-        </button>
       </div>
     )
   }
+
+  const memberships = myCommunitiesQuery.data?.data ?? []
+  const topMembership = memberships[0]?.membership
+  const maxStreak = memberships.reduce((best, item) => Math.max(best, item.membership.streak_days), 0)
+  const level = topMembership?.level ?? 1
+  const xp = topMembership?.xp ?? 0
+  const joinedLabel = user?.created_at
+    ? new Intl.DateTimeFormat('en-GB', { month: 'short', year: 'numeric' }).format(new Date(user.created_at))
+    : ''
 
   return (
     <div className="space-y-4 px-4 py-5">
@@ -277,16 +516,29 @@ function ProfileContent() {
 
       <section className="flex flex-col items-center rounded-[24px] border border-line bg-surface px-5 py-5 text-center">
         <HexAvatar size={96} skin="#C68642" bg="#CDEFE0" />
-        <h2 className="mt-2 text-[20px] font-extrabold">Tobi</h2>
-        <p className="mt-1 text-[13px] text-muted">@tobi · joined Oct 2026</p>
-        <span className="mt-3 rounded-full bg-soft px-4 py-2 text-[13px] font-extrabold text-accent-deep">Level 3 · Super Fan</span>
+        <h2 className="mt-2 text-[20px] font-extrabold">{user?.display_name || 'Member'}</h2>
+        <p className="mt-1 text-[13px] text-muted">
+          {user?.username ? `@${user.username}` : user?.email || user?.phone || ''}
+          {joinedLabel ? ` · joined ${joinedLabel}` : ''}
+        </p>
+        {user?.bio && <p className="mt-1 text-xs text-muted">{user.bio}</p>}
+        <span className="mt-3 rounded-full bg-soft px-4 py-2 text-[13px] font-extrabold text-accent-deep">
+          Level {level} · {xp.toLocaleString()} XP
+        </span>
         <div className="mt-4 w-full">
           <div className="h-3 overflow-hidden rounded-full bg-line">
-            <div className="h-full w-[48%] rounded-full bg-accent" />
+            <div className="h-full rounded-full bg-accent" style={{ width: `${Math.min(100, (xp % 500) / 5)}%` }} />
           </div>
-          <p className="mt-2 text-[13px] text-muted">240/500 XP to level 4</p>
+          <p className="mt-2 text-[13px] text-muted">{xp % 500}/500 XP to level {level + 1}</p>
         </div>
-        <button type="button" onClick={() => router.push('/funmi-laughs/hive?editAvatar=1&returnTo=profile')} className="mt-4 rounded-full border border-ink px-5 py-2.5 text-[14px] font-semibold shadow-[0_3px_0_var(--ink)]">
+        <button
+          type="button"
+          onClick={() => {
+            const firstSlug = memberships[0]?.community.slug || 'halo-house'
+            router.push(`/${firstSlug}/hive?editAvatar=1&returnTo=profile`)
+          }}
+          className="mt-4 rounded-full border border-ink px-5 py-2.5 text-[14px] font-semibold shadow-[0_3px_0_var(--ink)]"
+        >
           Edit avatar
         </button>
       </section>
@@ -294,15 +546,15 @@ function ProfileContent() {
       <div className="grid grid-cols-3 gap-3">
         <div className="rounded-[18px] border border-line bg-surface px-3 py-4">
           <span className="text-[13px] font-semibold text-muted">Streak</span>
-          <b className="mt-1 block text-[18px] font-extrabold">{state.streak} days</b>
+          <b className="mt-1 block text-[18px] font-extrabold">{maxStreak || state.streak} days</b>
         </div>
         <div className="rounded-[18px] border border-line bg-surface px-3 py-4">
           <span className="text-[13px] font-semibold text-muted">Communities</span>
-          <b className="mt-1 block text-[18px] font-extrabold">100</b>
+          <b className="mt-1 block text-[18px] font-extrabold">{memberships.length}</b>
         </div>
         <div className="rounded-[18px] border border-line bg-surface px-3 py-4">
-          <span className="text-[13px] font-semibold text-muted">Badges</span>
-          <b className="mt-1 block text-[18px] font-extrabold">4</b>
+          <span className="text-[13px] font-semibold text-muted">Level</span>
+          <b className="mt-1 block text-[18px] font-extrabold">{level}</b>
         </div>
       </div>
 
@@ -325,21 +577,37 @@ function ProfileContent() {
 
       <section className="rounded-[24px] border border-line bg-surface px-4 py-4">
         <div className="flex items-center">
-          <h2 className="flex-1 text-[13px] font-extrabold uppercase tracking-wide text-muted">TOP COMMUNITIES</h2>
+          <h2 className="flex-1 text-[13px] font-extrabold uppercase tracking-wide text-muted">YOUR COMMUNITIES</h2>
           <Link href="/home" className="text-[14px] font-bold text-accent-deep">See all</Link>
         </div>
-        <div className="mt-2 divide-y divide-line">
-          {communities.map(community => (
-            <Link key={community.slug} href={`/${community.slug}/hive`} className="flex min-h-[68px] items-center gap-3">
-              <HexAvatar size={44} skin={community.skin} bg={community.bg} />
-              <span className="min-w-0 flex-1">
-                <b className="block text-[15px]">{community.name}</b>
-                <span className="text-[13px] text-muted">{community.tier} · Level 4</span>
-              </span>
-              <ChevronRight size={18} className="text-muted" />
-            </Link>
-          ))}
-        </div>
+        {myCommunitiesQuery.isLoading ? (
+          <p className="py-4 text-sm text-muted">Loading communities…</p>
+        ) : myCommunitiesQuery.isError ? (
+          <div className="py-4 space-y-2">
+            <p className="text-sm text-red">{getApiErrorMessage(myCommunitiesQuery.error)}</p>
+            <button type="button" onClick={() => void myCommunitiesQuery.refetch()} className="text-xs font-bold text-accent-deep underline">
+              Retry
+            </button>
+          </div>
+        ) : memberships.length === 0 ? (
+          <p className="py-4 text-sm text-muted">You haven&apos;t joined any communities yet.</p>
+        ) : (
+          <div className="mt-2 divide-y divide-line">
+            {memberships.map((entry, idx) => {
+              const swatch = AVATAR_SWATCHES[idx % AVATAR_SWATCHES.length]
+              return (
+                <Link key={entry.community.id} href={`/${entry.community.slug}/hive`} className="flex min-h-[68px] items-center gap-3">
+                  <HexAvatar size={44} skin={swatch.skin} bg={swatch.bg} />
+                  <span className="min-w-0 flex-1">
+                    <b className="block text-[15px]">{entry.community.name}</b>
+                    <span className="text-[13px] text-muted">{entry.membership.tier.name} · Level {entry.membership.level}</span>
+                  </span>
+                  <ChevronRight size={18} className="text-muted" />
+                </Link>
+              )
+            })}
+          </div>
+        )}
       </section>
     </div>
   )

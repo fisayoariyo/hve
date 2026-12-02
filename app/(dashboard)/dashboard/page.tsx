@@ -5,19 +5,9 @@ import { useState } from 'react'
 import { ArrowDownRight, ArrowUpRight, Plus } from 'lucide-react'
 import { HiveCard } from '@/components/hive/HiveCard'
 import { HexAvatar } from '@/components/hive/PrototypeSVGs'
+import { useHiveAuth } from '@/lib/hive-auth'
 
-const communities = [
-  { id: 'halo', name: 'Halo House', description: 'Producer community', members: 1284, earnings: 842500, color: '#FDE7B8' },
-  { id: 'academy', name: 'Halo Beats Academy', description: 'Masterclasses for producers', members: 2210, earnings: 1310000, color: '#D6E4FD' },
-  { id: 'vocal', name: 'Halo Vocal Lab', description: 'Singers and toplines', members: 640, earnings: 214000, color: '#F9D3E4' },
-  { id: 'afro', name: 'Afro House Society', description: 'DJs and dance music', members: 980, earnings: 302500, color: '#CDEFE0' },
-  { id: 'lagos', name: 'Lagos Producers Club', description: 'Local meetups', members: 455, earnings: 98000, color: '#E3D7F7' },
-  { id: 'kids', name: 'Halo Juniors', description: 'Teens learning music', members: 310, earnings: 61000, color: '#FDE7B8' },
-  { id: 'gear', name: 'Studio Gear Talk', description: 'Gear reviews and deals', members: 1120, earnings: 45000, color: '#D6E4FD' },
-  { id: 'sync', name: 'Sync and Licensing', description: 'Get your music placed', members: 270, earnings: 188000, color: '#CDEFE0' },
-  { id: 'bts', name: 'Album BTS', description: 'Making of the album', members: 3900, earnings: 520000, color: '#F9D3E4' },
-  { id: 'mentor', name: '1:1 Mentorship', description: 'Small paid group', members: 24, earnings: 240000, color: '#E3D7F7' },
-]
+const AVATAR_COLORS = ['#FDE7B8', '#D6E4FD', '#F9D3E4', '#CDEFE0', '#E3D7F7']
 
 const revenueSources = [
   ['Memberships', 520000],
@@ -32,30 +22,87 @@ const weeklyEarningsPoints = weeklyEarnings
 const money = (amount: number) => `₦${amount.toLocaleString('en-NG')}`
 
 export default function DashboardOverview() {
-  const [selectedId, setSelectedId] = useState('halo')
-  const current = communities.find(community => community.id === selectedId)
-  const total = current?.earnings ?? communities.reduce((sum, community) => sum + community.earnings, 0)
-  const featuredCommunities = [...communities].sort((a, b) => b.earnings - a.earnings).slice(0, 5)
+  const {
+    creator,
+    creatorCommunities,
+    activeCreatorCommunityId,
+    setActiveCreatorCommunityId,
+    isLoading,
+    isAuthenticated,
+  } = useHiveAuth()
+
+  const [viewScope, setViewScope] = useState<'active' | 'all'>('active')
+
+  const selectedId = viewScope === 'all' ? 'all' : activeCreatorCommunityId || creatorCommunities[0]?.id || ''
+  const current = creatorCommunities.find(community => community.id === selectedId) ?? creatorCommunities[0]
+  const totalMembers =
+    viewScope === 'all'
+      ? creatorCommunities.reduce((sum, item) => sum + item.member_count, 0)
+      : current?.member_count ?? 0
+
+  const planLabel = creator
+    ? `${creator.plan.charAt(0).toUpperCase()}${creator.plan.slice(1)} plan`
+    : 'Creator studio'
 
   return (
     <div className="space-y-4 text-ink">
       <header className="flex items-center gap-3">
-        <HexAvatar size={44} skin="#5A3A22" bg={current?.color ?? '#FDE7B8'} />
+        <HexAvatar size={44} skin="#5A3A22" bg={AVATAR_COLORS[0]} />
         <div className="min-w-0 flex-1">
-          <p className="text-xs text-muted">Label plan · {communities.length} communities</p>
+          <p className="text-xs text-muted">
+            {isLoading
+              ? 'Loading studio…'
+              : `${planLabel} · ${creatorCommunities.length} ${creatorCommunities.length === 1 ? 'community' : 'communities'}`}
+          </p>
           <label className="sr-only" htmlFor="community-switcher">Switch your community</label>
           <select
             id="community-switcher"
-            value={selectedId}
-            onChange={event => setSelectedId(event.target.value)}
+            value={selectedId || 'all'}
+            onChange={event => {
+              const val = event.target.value
+              if (val === 'all') {
+                setViewScope('all')
+              } else {
+                setViewScope('active')
+                setActiveCreatorCommunityId(val)
+              }
+            }}
             className="mt-1 max-w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm font-bold"
           >
             <option value="all">All my communities</option>
-            {communities.map(community => <option key={community.id} value={community.id}>{community.name}</option>)}
+            {creatorCommunities.map(community => (
+              <option key={community.id} value={community.id}>
+                {community.name} ({community.role})
+              </option>
+            ))}
           </select>
         </div>
         <Link href="/dashboard/create" aria-label="Create" className="grid size-12 shrink-0 place-items-center rounded-2xl bg-accent text-white shadow-[0_3px_0_var(--accent-deep)]"><Plus size={24} /></Link>
       </header>
+
+      {!isLoading && isAuthenticated && creatorCommunities.length === 0 && (
+        <HiveCard className="flex items-center justify-between gap-3 p-4">
+          <div>
+            <b className="block text-sm">Launch your first community</b>
+            <p className="text-xs text-muted">Set up your Hive to manage spaces, tiers, posts, and payouts.</p>
+          </div>
+          <Link href="/onboarding/artiste" className="shrink-0 rounded-full bg-accent px-4 py-2 text-xs font-bold text-white">
+            Create community
+          </Link>
+        </HiveCard>
+      )}
+
+      {!isLoading && !isAuthenticated && (
+        <HiveCard className="flex items-center justify-between gap-3 p-4">
+          <div>
+            <b className="block text-sm">Sign in to load your live studio</b>
+            <p className="text-xs text-muted">Connect your creator account to view your communities and settings.</p>
+          </div>
+          <Link href="/login?next=/dashboard" className="shrink-0 rounded-full bg-accent px-4 py-2 text-xs font-bold text-white">
+            Log in
+          </Link>
+        </HiveCard>
+      )}
 
       <nav aria-label="Creator shortcuts" className="flex gap-2 overflow-x-auto pb-1">
         {[
@@ -66,7 +113,7 @@ export default function DashboardOverview() {
           ['Biggest fans', '/dashboard/members?filter=top-fans'],
           ['Scouts', '/dashboard/scouts'],
           ['Jenny AI', '/dashboard/jenny'],
-          ['Plan', '/dashboard/settings#money'],
+          ['Plan', '/dashboard/tools?screen=plans'],
           ['Analytics', '/dashboard/analytics'],
           ['Members', '/dashboard/members'],
           ['Settings', '/dashboard/settings'],
@@ -75,7 +122,7 @@ export default function DashboardOverview() {
 
       <HiveCard className="space-y-3">
         <div className="flex items-start gap-3">
-          <div className="min-w-0 flex-1"><p className="text-xs text-muted">Earnings this month{selectedId === 'all' ? ' · all communities' : ''}</p><p className="mt-1 text-2xl font-extrabold tabular-nums">{money(total)}</p></div>
+          <div className="min-w-0 flex-1"><p className="text-xs text-muted">Earnings this month{selectedId === 'all' ? ' · all communities' : ''}</p><p className="mt-1 text-2xl font-extrabold tabular-nums">{money(842500)}</p></div>
           <span className="rounded-full bg-good/10 px-2.5 py-1 text-xs font-bold text-good">+18%</span>
         </div>
         <svg className="h-28 w-full" viewBox="0 0 320 110" preserveAspectRatio="none" role="img" aria-label="Weekly earnings rising from 180 to 420 thousand naira">
@@ -88,16 +135,15 @@ export default function DashboardOverview() {
         <p className="text-xs text-muted">Weekly earnings, last 8 weeks (₦ thousands)</p>
       </HiveCard>
 
-      {selectedId === 'all' && <HiveCard className="space-y-3">
-        <div className="flex items-center"><h2 className="flex-1 font-bold">By community</h2><Link href="/dashboard/community" className="text-sm font-bold text-accent-deep">See all {communities.length}</Link></div>
+      {selectedId === 'all' && creatorCommunities.length > 0 && <HiveCard className="space-y-3">
+        <div className="flex items-center"><h2 className="flex-1 font-bold">By community</h2><Link href="/dashboard/community" className="text-sm font-bold text-accent-deep">See all {creatorCommunities.length}</Link></div>
         <div className="divide-y divide-line">
-          {featuredCommunities.map((community, index) => {
-            const share = Math.max(8, Math.round(community.earnings / total * 100))
-            const change = [12, 8, -4, 15, 3][index]
-            return <button key={community.id} type="button" onClick={() => setSelectedId(community.id)} className="flex min-h-[68px] w-full items-center gap-3 py-2 text-left">
-              <HexAvatar size={34} skin="#5A3A22" bg={community.color} />
+          {creatorCommunities.map((community, index) => {
+            const share = totalMembers > 0 ? Math.max(8, Math.round(community.member_count / totalMembers * 100)) : 20
+            return <button key={community.id} type="button" onClick={() => { setViewScope('active'); setActiveCreatorCommunityId(community.id) }} className="flex min-h-[68px] w-full items-center gap-3 py-2 text-left">
+              <HexAvatar size={34} skin="#5A3A22" bg={AVATAR_COLORS[index % AVATAR_COLORS.length]} />
               <span className="min-w-0 flex-1"><b className="block truncate text-sm">{community.name}</b><span className="mt-1 block h-1.5 overflow-hidden rounded-full bg-line"><span className="block h-full rounded-full bg-accent" style={{ width: `${share}%` }} /></span></span>
-              <span className="text-right"><b className="block text-xs tabular-nums">{money(community.earnings)}</b><span className={`text-xs font-bold ${change < 0 ? 'text-destructive' : 'text-good'}`}>{change > 0 ? '+' : ''}{change}%</span></span>
+              <span className="text-right"><b className="block text-xs tabular-nums">{community.member_count.toLocaleString()} {community.member_word}</b><span className="text-xs font-semibold text-muted capitalize">{community.role}</span></span>
             </button>
           })}
         </div>
@@ -106,25 +152,25 @@ export default function DashboardOverview() {
       {selectedId === 'all' && <HiveCard>
         <h2 className="font-bold">Needs your attention</h2>
         <div className="mt-2 divide-y divide-line">
-          <Link href="/dashboard/analytics" className="flex min-h-[62px] items-center gap-3">
+          <Link href="/dashboard/tools?screen=moderation" className="flex min-h-[62px] items-center gap-3">
             <span className="grid size-9 place-items-center rounded-xl bg-destructive/10 text-destructive"><ArrowDownRight size={18} /></span>
-            <span className="flex-1"><b className="block text-sm">Studio Gear Talk</b><span className="text-xs text-muted">Earnings down 20% this month</span></span>
+            <span className="flex-1"><b className="block text-sm">Moderation queue</b><span className="text-xs text-muted">Review held posts and member reports</span></span>
           </Link>
-          <Link href="/dashboard/inbox" className="flex min-h-[62px] items-center gap-3">
+          <Link href="/dashboard/wallet" className="flex min-h-[62px] items-center gap-3">
             <span className="grid size-9 place-items-center rounded-xl bg-honey-soft text-honey"><ArrowUpRight size={18} /></span>
-            <span className="flex-1"><b className="block text-sm">3 paid DMs</b><span className="text-xs text-muted">Reply within 6h or fans are refunded</span></span>
+            <span className="flex-1"><b className="block text-sm">Payout verification</b><span className="text-xs text-muted">KYC status: {creator?.kyc_status ?? 'none'}</span></span>
           </Link>
         </div>
       </HiveCard>}
 
       <div className="grid grid-cols-2 gap-3">
         {[
-          ['Paid members', selectedId === 'all' ? '4,180' : Math.round((current?.members ?? 0) * 0.32).toLocaleString('en-NG'), '+37 this month'],
-          ['New members', '86', 'this month'],
-          ['Weekly active fans', '58%', '+4 pts'],
-          ['Gifts this month', '₦96k', '+42%'],
+          ['Total members', totalMembers.toLocaleString('en-NG'), current ? `in ${current.name}` : 'all communities'],
+          ['Your role', viewScope === 'all' ? (creator?.plan ?? 'creator') : (current?.role ?? 'owner'), current?.visibility ?? 'public'],
+          ['KYC status', creator?.kyc_status ?? 'none', creator?.payout_schedule ?? 'weekly'],
+          ['Community limit', creator ? (creator.community_limit === 0 ? 'Unlimited' : String(creator.community_limit)) : '1', `${creatorCommunities.length} active`],
         ].map(([label, value, note]) => <div key={label} className="rounded-[20px] border border-line bg-surface p-4">
-          <span className="text-xs text-muted">{label}</span><b className="mt-1 block text-xl">{value}</b><span className="text-xs font-semibold text-good">{note}</span>
+          <span className="text-xs text-muted">{label}</span><b className="mt-1 block text-xl capitalize">{value}</b><span className="text-xs font-semibold text-good">{note}</span>
         </div>)}
       </div>
 

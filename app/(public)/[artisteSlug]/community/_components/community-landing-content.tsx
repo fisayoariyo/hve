@@ -1,98 +1,103 @@
 'use client'
 
-import Image from 'next/image'
 import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import Link from 'next/link'
-import { ArrowLeft, Check, Crown, MessageSquare, Music, Radio, Shield, Upload } from 'lucide-react'
+import { useRouter } from 'next/navigation'
+import { ArrowLeft, Check, Shield, Upload } from 'lucide-react'
 import { HiveButton } from '@/components/hive/HiveButton'
 import { MembershipSheet } from '@/components/hive/MembershipSheet'
-import { useSession } from 'next-auth/react'
-import { HexAvatar } from '@/components/hive/PrototypeSVGs'
-import { VisitorAccountGate } from '@/components/hive/VisitorAccountGate'
-import { ARTISTES, MEMBERSHIP_TIERS, formatNumber } from '@/lib/mock-data'
-import { useDemoSession } from '@/lib/demo-session'
-
-const SPACES = [
-  { name: 'Announcements', icon: Shield, desc: 'Official updates from the artiste', members: 3200 },
-  { name: 'Fan Discussions', icon: MessageSquare, desc: 'Chat with other fans', members: 2800 },
-  { name: 'Listening Room', icon: Music, desc: 'Listen together and share feedback', members: 1500 },
-  { name: 'Inner Circle', icon: Crown, desc: 'Exclusive space for Inner Circle members', members: 450 },
-  { name: 'Events', icon: Radio, desc: 'Upcoming events and listening parties', members: 2100 },
-]
+import { communitiesApi, getApiErrorMessage, isApiError, membershipApi } from '@/lib/api'
+import { useHiveAuth } from '@/lib/hive-auth'
+import { themeToCssVars } from '@/lib/theme-vars'
 
 export function CommunityLandingContent({ slug }: { slug: string }) {
-  const { data: session } = useSession()
-  const demo = useDemoSession()
-  const guestCommunity = GUEST_COMMUNITIES[slug]
-  const artiste = ARTISTES.find((a: any) => a?.slug === slug) ?? (guestCommunity
-    ? { ...ARTISTES[0], slug, name: guestCommunity.name, members: Number(guestCommunity.members.replace(/,/g, '')) }
-    : ARTISTES[0])
-  if (!session?.user && !demo.active) return <GuestCommunityPage slug={slug} />
+  const router = useRouter()
+  const queryClient = useQueryClient()
+  const { isAuthenticated } = useHiveAuth()
 
-  const hive = '/' + slug + '/hive'
-  const join = hive
-  return (
-    <div className="max-w-[1200px] mx-auto px-4 py-8">
-      <div className="text-center mb-12">
-        <div className="relative w-16 h-16 rounded-full overflow-hidden border-2 border-primary mx-auto mb-4 bg-muted">
-          {guestCommunity
-            ? <HexAvatar size={64} skin={guestCommunity.skin} bg={guestCommunity.bg} />
-            : <Image src={artiste?.image ?? ''} alt={artiste?.name ?? ''} fill className="object-cover" />}
-        </div>
-        <h1 className="font-display text-3xl font-bold">{artiste?.name ?? ''}&apos;s Hive</h1>
-        <p className="text-muted-foreground mt-2">{formatNumber(artiste?.members ?? 0)} members</p>
-      </div>
-      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-12">
-        {SPACES.map((s: any) => (
-          <div key={s.name} className="bg-card rounded-xl p-5 border border-border/50 hover:border-primary/30 transition-colors">
-            <s.icon className="w-8 h-8 text-primary mb-3" />
-            <h3 className="font-semibold">{s.name}</h3>
-            <p className="text-xs text-muted-foreground mt-1">{s.desc}</p>
-            <p className="text-xs text-muted-foreground mt-2">{formatNumber(s.members)} members</p>
-          </div>
-        ))}
-      </div>
-      <h2 className="font-display text-2xl font-bold text-center mb-6">Membership Tiers</h2>
-      <div className="grid md:grid-cols-2 gap-6 max-w-2xl mx-auto mb-12">
-        {MEMBERSHIP_TIERS.slice(0, 2).map((tier: any) => (
-          <div key={tier.id} className={`bg-card p-6 rounded-xl border ${tier.id === 'inner' ? 'border-primary/50' : 'border-border/50'}`}>
-            <Crown className={`w-8 h-8 mb-3 ${tier.color}`} />
-            <h3 className="font-semibold text-lg">{tier.name}</h3>
-            <p className="text-2xl font-bold mt-2">{tier.price === 0 ? 'Free' : `\u20A6${tier.price.toLocaleString('en-NG')}/mo`}</p>
-            <ul className="mt-4 space-y-2">{(tier.benefits ?? []).map((b: string, i: number) => <li key={i} className="text-xs text-muted-foreground">\u2022 {b}</li>)}</ul>
-            {tier.id === 'inner'
-                ? <MembershipSheet artiste={artiste} trigger={<HiveButton type="button" className="mt-4 w-full">Join Inner Circle</HiveButton>} />
-                : <HiveButton asChild className="mt-4 w-full" variant="ghost"><Link href={join}>Join Free</Link></HiveButton>}
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-}
-
-const GUEST_COMMUNITIES: Record<string, { name: string; role: string; members: string; skin: string; bg: string }> = {
-  'halo-house': { name: 'Halo House', role: 'Producer', members: '1,284', skin: '#5A3A22', bg: '#FDE7B8' },
-  'funmi-laughs': { name: 'Funmi Laughs', role: 'Comedian', members: '3,920', skin: '#E0AC69', bg: '#F9D3E4' },
-  'coach-remi': { name: 'Coach Remi', role: 'Fitness coach', members: '2,410', skin: '#C68642', bg: '#CDEFE0' },
-}
-
-function GuestCommunityPage({ slug }: { slug: string }) {
-  const artiste = ARTISTES.find(item => item.slug === slug)
-  const community = GUEST_COMMUNITIES[slug] ?? {
-    name: artiste?.name ?? 'Community',
-    role: artiste?.genre ?? 'Creator',
-    members: formatNumber(artiste?.members ?? 860),
-    skin: '#8D5524',
-    bg: '#E3D7F7',
-  }
   const [shareMessage, setShareMessage] = useState('')
-  const [gateReason, setGateReason] = useState<string | null>(null)
+  const [agreedRules, setAgreedRules] = useState(false)
+  const [answers, setAnswers] = useState<Record<string, string>>({})
+  const [joinError, setJoinError] = useState('')
+
+  const publicQuery = useQuery({
+    queryKey: ['public-community', slug],
+    queryFn: () => communitiesApi.getCommunityBySlug(slug),
+  })
+
+  const joinMutation = useMutation({
+    mutationFn: async () => {
+      if (!publicQuery.data) throw new Error('Community not loaded.')
+      const { community, rules, join_questions } = publicQuery.data
+      if (rules.length > 0 && !agreedRules) {
+        throw new Error('Please agree to the community rules to join.')
+      }
+      if (join_questions.some(q => !(answers[q] || '').trim())) {
+        throw new Error('Please answer all join questions before joining.')
+      }
+      return membershipApi.joinCommunity(community.id, {
+        ...(rules.length > 0 ? { agreed_rules: agreedRules } : {}),
+        ...(join_questions.length > 0 ? { answers } : {}),
+      })
+    },
+    onSuccess: async () => {
+      if (publicQuery.data) {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['public-community', slug] }),
+          queryClient.invalidateQueries({ queryKey: ['membership', publicQuery.data.community.id] }),
+          queryClient.invalidateQueries({ queryKey: ['my-communities'] }),
+        ])
+      }
+      router.push(`/${slug}/hive`)
+    },
+    onError: error => {
+      setJoinError(
+        isApiError(error) && error.code === 'rules_required'
+          ? 'Please tick the box agreeing to the community rules.'
+          : isApiError(error) && error.code === 'answers_required'
+            ? 'Please answer all join questions.'
+            : getApiErrorMessage(error)
+      )
+    },
+  })
+
+  if (publicQuery.isLoading) {
+    return (
+      <div className="mx-auto w-full max-w-[520px] px-4 py-16 text-center text-sm text-muted">
+        Loading community…
+      </div>
+    )
+  }
+
+  if (publicQuery.isError || !publicQuery.data) {
+    return (
+      <div className="mx-auto w-full max-w-[520px] px-4 py-16 text-center space-y-4">
+        <h1 className="text-2xl font-extrabold">Community not found</h1>
+        <p className="text-sm text-muted">
+          {publicQuery.error ? getApiErrorMessage(publicQuery.error) : 'This community is private or does not exist.'}
+        </p>
+        <div className="flex justify-center gap-2">
+          <Link href="/discover" className="rounded-full border border-line bg-surface px-5 py-2.5 text-sm font-bold">
+            Explore communities
+          </Link>
+          <HiveButton type="button" onClick={() => publicQuery.refetch()}>Retry</HiveButton>
+        </div>
+      </div>
+    )
+  }
+
+  const { community, tiers, theme, rules, join_questions, viewer } = publicQuery.data
+  const cssVars = themeToCssVars(theme)
+  const orderedTiers = [...tiers].sort((a, b) => a.rank - b.rank)
   const communityUrl = typeof window === 'undefined' ? '' : window.location.href
 
   return (
-    <div className="mx-auto w-full max-w-[520px] px-4 pb-8 pt-4 md:pt-8">
+    <div style={cssVars} className="mx-auto w-full max-w-[520px] px-4 pb-8 pt-4 md:pt-8">
       <div className="mb-5 flex items-center gap-3">
-        <Link href="/discover" aria-label="Back to communities" className="grid size-10 place-items-center rounded-full border border-line bg-surface"><ArrowLeft size={19}/></Link>
+        <Link href="/discover" aria-label="Back to communities" className="grid size-10 place-items-center rounded-full border border-line bg-surface">
+          <ArrowLeft size={19} />
+        </Link>
         <span className="flex-1" />
         <button
           type="button"
@@ -109,34 +114,198 @@ function GuestCommunityPage({ slug }: { slug: string }) {
               if (!(error instanceof DOMException && error.name === 'AbortError')) setShareMessage('Could not share this link.')
             }
           }}
-        ><Upload size={18}/></button>
+        >
+          <Upload size={18} />
+        </button>
       </div>
+
       <div className="flex flex-col items-center gap-2.5 text-center">
-        <HexAvatar size={96} skin={community.skin} bg={community.bg} />
-        <h1 className="text-[30px] font-extrabold leading-tight">Join <em className="font-serif font-medium text-accent-deep">{community.name}</em></h1>
-        <p className="max-w-[390px] text-[14px] leading-5 text-muted">{community.role} on Nectrr Hive. Members-only drops, live sessions, masterclasses and a community of fans.</p>
-        <span className="text-[12px] text-muted">{community.members} members · nectrr.example/{slug}</span>
+        <div className="grid size-24 place-items-center rounded-full bg-soft font-display text-2xl font-extrabold text-accent-deep">
+          {community.name.slice(0, 2).toUpperCase()}
+        </div>
+        <h1 className="text-[30px] font-extrabold leading-tight">
+          Join <em className="font-serif font-medium text-accent-deep">{community.name}</em>
+        </h1>
+        {community.tagline && (
+          <p className="max-w-[390px] text-[14px] leading-5 text-muted">{community.tagline}</p>
+        )}
+        {community.about && (
+          <p className="max-w-[390px] text-[13px] leading-5 text-muted">{community.about}</p>
+        )}
+        <span className="text-[12px] text-muted">
+          {community.member_count.toLocaleString()} {community.member_word} · /{slug}
+          {community.city ? ` · ${community.city}` : ''}
+        </span>
       </div>
+
       {shareMessage && <p role="status" className="mt-2 text-center text-xs text-muted">{shareMessage}</p>}
-      <div className="mt-5 space-y-3">
-        <section className="rounded-[22px] border border-line bg-surface p-4">
-          <div className="flex items-center"><b className="flex-1 text-[16px]">Fan Club</b><b className="text-[15px]">Free</b></div>
-          <p className="mt-2 text-[13px] leading-5 text-muted">Feed, polls, announcements and the members&apos; store.</p>
-          <button type="button" onClick={() => setGateReason('join this community')} className="mt-4 flex min-h-11 w-full items-center justify-center rounded-full border border-ink bg-surface text-[14px] font-bold shadow-[0_3px_0_var(--ink)]">Join free</button>
-        </section>
-        <section className="rounded-[22px] border-2 border-[#367BF5] bg-surface p-3.5">
-          <span className="inline-flex rounded-full bg-[#FFF2CB] px-3 py-1 text-[11px] font-bold tracking-wide text-[#6B4708]">MOST POPULAR</span>
-          <div className="mt-3 flex items-center"><b className="flex-1 text-[16px]">Inner Circle</b><b className="text-[18px]">₦2,500<span className="text-[12px] font-normal text-muted">/mo</span></b></div>
-          <ul className="mt-3 space-y-1.5 text-[13px]">
-            {['Members-only drops', 'Masterclasses included', 'Member prices in the store', 'DMs and the Inner Circle chat', 'Monthly live session'].map(benefit => (
-              <li key={benefit} className="flex items-start gap-2"><Check size={16} className="mt-0.5 shrink-0 text-[#1F8A5B]"/>{benefit}</li>
+
+      {viewer?.is_member && (
+        <div className="mt-4 rounded-[20px] border border-good/30 bg-good/10 p-4 text-center space-y-2">
+          <p className="text-sm font-bold text-good">You are a member of {community.name}</p>
+          <Link href={`/${slug}/hive`} className="inline-flex min-h-10 items-center justify-center rounded-full bg-ink px-5 text-sm font-bold text-white">
+            Open community feed
+          </Link>
+        </div>
+      )}
+
+      {rules.length > 0 && (
+        <section className="mt-5 rounded-[22px] border border-line bg-surface p-4 space-y-2">
+          <div className="flex items-center gap-2 text-sm font-bold">
+            <Shield size={16} className="text-accent-deep" /> Community rules
+          </div>
+          <ol className="list-decimal list-inside space-y-1 text-[13px] text-muted">
+            {rules.map((rule, index) => (
+              <li key={index}>{rule}</li>
             ))}
-          </ul>
-          <button type="button" onClick={() => setGateReason('join the Inner Circle')} className="mt-4 flex min-h-11 w-full items-center justify-center rounded-full bg-accent text-[14px] font-bold text-white shadow-[0_3px_0_var(--accent-deep)]">Join · 7 days free</button>
+          </ol>
+          {isAuthenticated && !viewer?.is_member && (
+            <label className="mt-2 flex items-start gap-2 pt-2 border-t border-line text-[13px]">
+              <input
+                type="checkbox"
+                checked={agreedRules}
+                onChange={e => {
+                  setAgreedRules(e.target.checked)
+                  setJoinError('')
+                }}
+                className="mt-0.5 size-4 accent-[var(--accent)]"
+              />
+              <span>I have read and agree to these rules</span>
+            </label>
+          )}
         </section>
-        <p className="flex items-center justify-center gap-2 text-[12px] text-muted"><span aria-hidden="true">🔒</span>Card, transfer or USSD. Cancel anytime.</p>
+      )}
+
+      {isAuthenticated && !viewer?.is_member && join_questions.length > 0 && (
+        <section className="mt-3 rounded-[22px] border border-line bg-surface p-4 space-y-3">
+          <p className="text-sm font-bold">Questions to join</p>
+          {join_questions.map(question => (
+            <label key={question} className="block text-xs font-semibold">
+              {question}
+              <input
+                value={answers[question] ?? ''}
+                onChange={e => {
+                  setAnswers(prev => ({ ...prev, [question]: e.target.value }))
+                  setJoinError('')
+                }}
+                placeholder="Your answer"
+                className="mt-1 h-10 w-full rounded-xl border border-line bg-page px-3 text-sm font-normal"
+              />
+            </label>
+          ))}
+        </section>
+      )}
+
+      {joinError && (
+        <p role="alert" className="mt-3 rounded-xl bg-destructive/10 p-3 text-xs font-semibold text-destructive">
+          {joinError}
+        </p>
+      )}
+
+      <div className="mt-5 space-y-3">
+        {orderedTiers.map(tier => {
+          const primaryPrice = tier.prices[0]
+          if (tier.is_free) {
+            return (
+              <section key={tier.id} className="rounded-[22px] border border-line bg-surface p-4">
+                <div className="flex items-center">
+                  <b className="flex-1 text-[16px]">{tier.name}</b>
+                  <b className="text-[15px]">Free</b>
+                </div>
+                {tier.perks.length > 0 && (
+                  <ul className="mt-3 space-y-1.5 text-[13px]">
+                    {tier.perks.map(perk => (
+                      <li key={perk} className="flex items-start gap-2">
+                        <Check size={16} className="mt-0.5 shrink-0 text-[#1F8A5B]" />
+                        {perk}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {viewer?.is_member ? (
+                  <Link
+                    href={`/${slug}/hive`}
+                    className="mt-4 flex min-h-11 w-full items-center justify-center rounded-full border border-ink bg-surface text-[14px] font-bold shadow-[0_3px_0_var(--ink)]"
+                  >
+                    Enter {community.name}
+                  </Link>
+                ) : isAuthenticated ? (
+                  <button
+                    type="button"
+                    disabled={joinMutation.isPending}
+                    onClick={() => joinMutation.mutate()}
+                    className="mt-4 flex min-h-11 w-full items-center justify-center rounded-full border border-ink bg-surface text-[14px] font-bold shadow-[0_3px_0_var(--ink)] disabled:opacity-60"
+                  >
+                    {joinMutation.isPending ? 'Joining…' : 'Join free'}
+                  </button>
+                ) : (
+                  <Link
+                    href={`/login?next=${encodeURIComponent(`/${slug}/community`)}`}
+                    className="mt-4 flex min-h-11 w-full items-center justify-center rounded-full border border-ink bg-surface text-[14px] font-bold shadow-[0_3px_0_var(--ink)]"
+                  >
+                    Sign in to join free
+                  </Link>
+                )}
+              </section>
+            )
+          }
+
+          return (
+            <section key={tier.id} className="rounded-[22px] border-2 border-[#367BF5] bg-surface p-3.5">
+              {tier.trial_days > 0 && (
+                <span className="inline-flex rounded-full bg-[#FFF2CB] px-3 py-1 text-[11px] font-bold tracking-wide text-[#6B4708]">
+                  {tier.trial_days}-DAY FREE TRIAL
+                </span>
+              )}
+              <div className="mt-2 flex items-center">
+                <b className="flex-1 text-[16px]">{tier.name}</b>
+                {primaryPrice && (
+                  <b className="text-[18px]">
+                    {primaryPrice.price.display}
+                    <span className="text-[12px] font-normal text-muted">
+                      /{primaryPrice.interval === 'month' ? 'mo' : primaryPrice.interval === 'year' ? 'yr' : 'once'}
+                    </span>
+                  </b>
+                )}
+              </div>
+              {tier.perks.length > 0 && (
+                <ul className="mt-3 space-y-1.5 text-[13px]">
+                  {tier.perks.map(perk => (
+                    <li key={perk} className="flex items-start gap-2">
+                      <Check size={16} className="mt-0.5 shrink-0 text-[#1F8A5B]" />
+                      {perk}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {tier.prices.length > 0 ? (
+                <MembershipSheet
+                  community={community}
+                  tiers={orderedTiers}
+                  initialTierId={tier.id}
+                  viewer={viewer}
+                  rules={rules}
+                  joinQuestions={join_questions}
+                  onSubscribed={() => router.push(`/${slug}/hive`)}
+                  trigger={
+                    <button
+                      type="button"
+                      className="mt-4 flex min-h-11 w-full items-center justify-center rounded-full bg-accent text-[14px] font-bold text-white shadow-[0_3px_0_var(--accent-deep)]"
+                    >
+                      {tier.trial_days > 0 ? `Join · ${tier.trial_days} days free` : `Join ${tier.name}`}
+                    </button>
+                  }
+                />
+              ) : (
+                <p className="mt-3 text-xs text-muted">Pricing is being set up by the creator.</p>
+              )}
+            </section>
+          )
+        })}
+        <p className="flex items-center justify-center gap-2 text-[12px] text-muted">
+          <span aria-hidden="true">🔒</span>Card, transfer or USSD via Paystack. Cancel anytime.
+        </p>
       </div>
-      <VisitorAccountGate open={gateReason !== null} reason={gateReason} onClose={() => setGateReason(null)} />
     </div>
   )
 }

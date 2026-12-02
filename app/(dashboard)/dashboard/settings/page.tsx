@@ -1,5 +1,10 @@
 'use client'
 
+import { useMemo } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { payoutsApi, studioApi } from '@/lib/api'
+import { useHiveAuth } from '@/lib/hive-auth'
+
 import Link from 'next/link'
 import { useState } from 'react'
 import { useTheme } from 'next-themes'
@@ -11,54 +16,71 @@ import { usePrototype } from '@/lib/prototype-state'
 import { HiveCard } from '@/components/hive/HiveCard'
 import { Switch } from '@/components/ui/switch'
 
-const sections = [
-  {
-    title: 'Look and feel',
-    rows: [
-      { title: 'Theme', detail: 'Clean studio · Nunito', icon: Palette, href: '/dashboard/branding' },
-      { title: 'Custom domain', detail: 'halohouse.com · connected', icon: Globe2, href: '/dashboard/branding' },
-    ],
-  },
-  {
-    title: 'Community',
-    rows: [
-      { title: 'Community details', detail: 'Name, link, category, about', icon: Users, href: '/dashboard/tools?screen=details' },
-      { title: 'Members', detail: '1,284 members · 411 in Inner Circle', icon: Users, href: '/dashboard/members' },
-      { title: 'Spaces', detail: '7 spaces · 2 locked to Inner Circle', icon: Users, href: '/dashboard/community?tab=spaces' },
-      { title: 'Rules and onboarding', detail: 'What new members see first', icon: Shield, href: '/dashboard/community?tab=rules' },
-      { title: 'Events', detail: 'Calendar, RSVPs and tickets', icon: CalendarDays, href: '/dashboard/events' },
-      { title: 'Team and roles', detail: '1 admin, 1 moderator', icon: Users, href: '/dashboard/tools?screen=team' },
-      { title: 'Moderation', detail: 'Review queue, blocked words, slow mode', icon: Shield, href: '/dashboard/tools?screen=moderation' },
-      { title: 'Tier messaging', detail: 'Who can DM you, welcome notes', icon: Crown, href: '/dashboard/memberships' },
-    ],
-  },
-  {
-    title: 'Money',
-    rows: [
-      { title: 'Payouts', detail: 'GTBank •••• 2231 · weekly', icon: Wallet, href: '/dashboard/wallet' },
-      { title: 'Pricing', detail: 'Monthly, yearly, lifetime, pay what you want', icon: CreditCard, href: '/dashboard/tools?screen=pricing' },
-      { title: 'Selar products', detail: 'Give access when people buy', icon: CreditCard, href: '/dashboard/tools?screen=selar' },
-      { title: 'Coupons', detail: 'HALO10, INNER20 and more', icon: CreditCard, href: '/dashboard/tools?screen=coupons' },
-      { title: 'Failed payments', detail: '3 members at risk', icon: CreditCard, href: '/dashboard/tools?screen=failed-payments' },
-      { title: 'Checkout and currencies', detail: 'NGN, USD, GHS, KES · VAT · reminders', icon: CreditCard, href: '/dashboard/tools?screen=checkout' },
-      { title: 'Your plan', detail: 'Label · fees and limits', icon: Crown, href: '/dashboard/tools?screen=plans' },
-    ],
-  },
-  {
-    title: 'Grow',
-    rows: [
-      { title: 'Analytics', detail: 'Earnings, new members, where they come from', icon: BarChart3, href: '/dashboard/analytics' },
-      { title: 'Import a group', detail: 'WhatsApp, Telegram or a spreadsheet', icon: Upload, href: '/dashboard/tools?screen=import' },
-      { title: 'Quests and levels', detail: 'XP, badges and level names', icon: Crown, href: '/dashboard/tools?screen=quests' },
-      { title: 'Integrations', detail: 'Meta Pixel, Google Analytics, Zapier', icon: Globe2, href: '/dashboard/tools?screen=integrations' },
-      { title: 'Email sending', detail: 'hello@halohouse.com', icon: Mail, href: '/dashboard/marketing' },
-    ],
-  },
+const staticGrowRows = [
+  { title: 'Analytics', detail: 'Earnings, new members, where they come from', icon: BarChart3, href: '/dashboard/analytics' },
+  { title: 'Import a group', detail: 'WhatsApp, Telegram or a spreadsheet', icon: Upload, href: '/dashboard/tools?screen=import' },
+  { title: 'Quests and levels', detail: 'XP, badges and level names', icon: Crown, href: '/dashboard/tools?screen=quests' },
+  { title: 'Integrations', detail: 'Meta Pixel, Google Analytics, Zapier', icon: Globe2, href: '/dashboard/tools?screen=integrations' },
+  { title: 'Email sending', detail: 'Campaigns and broadcasts', icon: Mail, href: '/dashboard/marketing' },
 ]
 
 export default function SettingsPage() {
   const { theme, setTheme } = useTheme()
   const { state, showToast, openModal } = usePrototype()
+  const { creator, activeCreatorCommunity, activeCreatorCommunityId, isLoading: authLoading } = useHiveAuth()
+  const studioQuery = useQuery({
+    queryKey: ['studio', activeCreatorCommunityId],
+    queryFn: () => studioApi.getStudio(activeCreatorCommunityId!),
+    enabled: Boolean(activeCreatorCommunityId),
+  })
+  const bankAccountsQuery = useQuery({
+    queryKey: ['bank-accounts'],
+    queryFn: payoutsApi.listBankAccounts,
+    enabled: Boolean(creator),
+  })
+  const studioCommunity = studioQuery.data?.community ?? activeCreatorCommunity
+  const slug = studioCommunity?.slug
+  const planName = creator?.plan ? `${creator.plan.charAt(0).toUpperCase()}${creator.plan.slice(1)}` : 'Starter'
+  const planLabel = `${planName} plan`
+  const defaultBank = bankAccountsQuery.data?.data.find(b => b.is_default) ?? bankAccountsQuery.data?.data[0]
+  const sections = useMemo(() => [
+    {
+      title: 'Look and feel',
+      rows: [
+        { title: 'Theme', detail: studioCommunity ? `${studioCommunity.name} theme tokens` : 'Colors, fonts and card radius', icon: Palette, href: '/dashboard/branding' },
+        { title: 'Custom domain', detail: 'Manage community branding', icon: Globe2, href: '/dashboard/branding' },
+      ],
+    },
+    {
+      title: 'Community',
+      rows: [
+        { title: 'Community details', detail: studioCommunity ? `${studioCommunity.name} · ${studioCommunity.visibility}` : 'Name, link, category, about', icon: Users, href: '/dashboard/tools?screen=details' },
+        { title: 'Members', detail: studioCommunity ? `${studioCommunity.member_count.toLocaleString()} ${studioCommunity.member_count === 1 ? 'member' : 'members'}` : 'View community members', icon: Users, href: '/dashboard/members' },
+        { title: 'Spaces', detail: 'Manage spaces and tier access', icon: Users, href: '/dashboard/community?tab=spaces' },
+        { title: 'Rules and onboarding', detail: studioQuery.data ? `${studioQuery.data.settings.rules.length} rules · ${studioQuery.data.settings.join_questions.length} questions` : 'What new members see first', icon: Shield, href: '/dashboard/community?tab=rules' },
+        { title: 'Events', detail: 'Calendar, RSVPs and tickets', icon: CalendarDays, href: '/dashboard/events' },
+        { title: 'Team and roles', detail: 'Admins, moderators and finance', icon: Users, href: '/dashboard/tools?screen=team' },
+        { title: 'Moderation', detail: 'Review queue and blocked words', icon: Shield, href: '/dashboard/tools?screen=moderation' },
+        { title: 'Tier messaging', detail: 'Membership tiers and perks', icon: Crown, href: '/dashboard/memberships' },
+      ],
+    },
+    {
+      title: 'Money',
+      rows: [
+        { title: 'Payouts', detail: defaultBank ? `${defaultBank.bank_name} •••• ${defaultBank.account_last4} · ${creator?.payout_schedule ?? 'weekly'}` : `Schedule: ${creator?.payout_schedule ?? 'weekly'} · Manage bank accounts`, icon: Wallet, href: '/dashboard/wallet' },
+        { title: 'Pricing', detail: 'Monthly, yearly, lifetime, pay what you want', icon: CreditCard, href: '/dashboard/tools?screen=pricing' },
+        { title: 'Selar products', detail: 'Give access when people buy', icon: CreditCard, href: '/dashboard/tools?screen=selar' },
+        { title: 'Coupons', detail: 'Discounts and promo codes', icon: CreditCard, href: '/dashboard/tools?screen=coupons' },
+        { title: 'Failed payments', detail: 'Renewal recovery settings', icon: CreditCard, href: '/dashboard/tools?screen=failed-payments' },
+        { title: 'Checkout and currencies', detail: 'NGN · Tax and receipt notes', icon: CreditCard, href: '/dashboard/tools?screen=checkout' },
+        { title: 'Your plan', detail: `${planName} · fees and limits`, icon: Crown, href: '/dashboard/tools?screen=plans' },
+      ],
+    },
+    {
+      title: 'Grow',
+      rows: staticGrowRows,
+    },
+  ], [studioCommunity, studioQuery.data, defaultBank, creator?.payout_schedule, planName])
   const [notifications, setNotifications] = useState([true, true, true])
   const notificationLabels = ['New members and sales', 'Paid DMs waiting', 'Weekly summary email']
 
@@ -77,8 +99,17 @@ export default function SettingsPage() {
 
       <HiveCard className="flex items-center gap-3 p-4">
         <div className="grid size-12 place-items-center rounded-2xl bg-honey-soft text-honey"><Users size={22} /></div>
-        <div className="min-w-0 flex-1"><b className="block">Halo House</b><span className="text-xs text-muted">nectrr.example/halo-house · Label plan</span></div>
-        <Link href="/halo-house/hive" className="rounded-full border border-line px-4 py-2 text-sm font-bold">View</Link>
+        <div className="min-w-0 flex-1">
+          <b className="block">{studioCommunity?.name ?? (authLoading || studioQuery.isLoading ? 'Loading community…' : 'No community yet')}</b>
+          <span className="text-xs text-muted">
+            {slug ? `/${slug}/hive · ${planLabel}` : planLabel}
+          </span>
+        </div>
+        {slug ? (
+          <Link href={`/${slug}/hive`} className="rounded-full border border-line px-4 py-2 text-sm font-bold">View</Link>
+        ) : (
+          <Link href="/onboarding/artiste" className="rounded-full border border-line px-4 py-2 text-sm font-bold">Create</Link>
+        )}
       </HiveCard>
 
       {sections.map(section => <section key={section.title} id={section.title.toLowerCase()} className="space-y-2">
