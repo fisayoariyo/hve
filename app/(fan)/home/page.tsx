@@ -1,43 +1,113 @@
 'use client'
 
+import { useQuery } from '@tanstack/react-query'
 import Link from 'next/link'
-import { useSession } from 'next-auth/react'
 import { HexAvatar, CoverArt } from '@/components/hive/PrototypeSVGs'
 import { FanPaymentAlert } from '@/components/hive/FanPaymentAlert'
-import { usePrototype } from '@/lib/prototype-state'
 import { Sheet, SheetContent, SheetTitle, SheetTrigger, SheetClose } from '@/components/ui/sheet'
-import { useDemoSession } from '@/lib/demo-session'
+import { getApiErrorMessage, membershipApi } from '@/lib/api'
+import { useHiveAuth } from '@/lib/hive-auth'
+import { usePrototype } from '@/lib/prototype-state'
 
-const communities = [
-  { name: 'Halo House', slug: 'halo-house', skin: '#5A3A22', bg: '#FDE7B8', live: false },
-  { name: 'Funmi Laughs', slug: 'funmi-laughs', skin: '#E0AC69', bg: '#F9D3E4', live: true },
-  { name: 'Coach Remi', slug: 'coach-remi', skin: '#C68642', bg: '#CDEFE0', live: false },
-  { name: 'Zee Paints', slug: 'zee-paints', skin: '#8D5524', bg: '#E3D7F7', live: false },
-  { name: 'DJ Kilo', slug: 'dj-kilo', skin: '#5A3A22', bg: '#D6E4FD', live: true },
-  { name: 'The Lagos Pod', slug: 'the-lagos-pod', skin: '#FFDBAC', bg: '#FDE7B8', live: false },
+const AVATAR_SWATCHES = [
+  { skin: '#5A3A22', bg: '#FDE7B8' },
+  { skin: '#E0AC69', bg: '#F9D3E4' },
+  { skin: '#C68642', bg: '#CDEFE0' },
+  { skin: '#8D5524', bg: '#E3D7F7' },
+  { skin: '#5A3A22', bg: '#D6E4FD' },
+  { skin: '#FFDBAC', bg: '#FDE7B8' },
 ]
 
 export default function FanHomePage() {
-  const { data: session } = useSession()
   const { state } = usePrototype()
-  const demo = useDemoSession()
-  const name = session?.user?.name?.trim().split(/\s+/)[0] || demo.user.name.trim().split(/\s+/)[0] || 'Tobi'
+  const { user, isAuthenticated, isLoading: authLoading } = useHiveAuth()
+
+  const myCommunitiesQuery = useQuery({
+    queryKey: ['my-communities'],
+    queryFn: membershipApi.listMyCommunities,
+    enabled: isAuthenticated,
+  })
+
+  const communities = myCommunitiesQuery.data?.data ?? []
+  const name =
+    user?.display_name?.trim().split(/\s+/)[0] ||
+    user?.username ||
+    (isAuthenticated ? 'Member' : 'Guest')
+
   return <div className="overflow-hidden bg-page px-[18px] pb-8 pt-6 text-ink">
     <FanPaymentAlert className="mb-4" />
     <div className="flex items-center justify-between">
-      <div><p className="text-[15px] text-muted">Good afternoon</p><h1 className="text-[24px] font-bold leading-tight">{name}</h1></div>
+      <div><p className="text-[15px] text-muted">Welcome back</p><h1 className="text-[24px] font-bold leading-tight">{name}</h1></div>
       <Link href="/wallet" aria-label={`${state.coins} coins in wallet`} className="rounded-full bg-[#fde7b8] px-3 py-1 text-sm font-semibold text-[#6b4708]">◉ &nbsp;{state.coins}</Link>
     </div>
 
     <section className="mt-9">
       <div className="flex items-center justify-between"><h2 className="text-[22px] font-bold">Your communities</h2>
-        <Sheet><SheetTrigger asChild><button type="button" className="text-[16px] font-semibold text-[#2563d7]">See all</button></SheetTrigger>
-          <SheetContent side="bottom" className="max-h-[88dvh] overflow-y-auto rounded-t-3xl bg-surface text-ink"><SheetTitle>Your communities</SheetTitle><div className="mt-5 space-y-2">{communities.map(community=><SheetClose asChild key={community.slug}><Link href={`/${community.slug}/hive`} className="flex items-center gap-3 rounded-2xl border border-line p-3"><HexAvatar size={40} skin={community.skin} bg={community.bg}/><b>{community.name}</b></Link></SheetClose>)}</div></SheetContent>
-        </Sheet>
+        {communities.length > 0 && (
+          <Sheet><SheetTrigger asChild><button type="button" className="text-[16px] font-semibold text-[#2563d7]">See all</button></SheetTrigger>
+            <SheetContent side="bottom" className="max-h-[88dvh] overflow-y-auto rounded-t-3xl bg-surface text-ink">
+              <SheetTitle>Your communities</SheetTitle>
+              <div className="mt-5 space-y-2">
+                {communities.map((item, idx) => {
+                  const swatch = AVATAR_SWATCHES[idx % AVATAR_SWATCHES.length]
+                  return (
+                    <SheetClose asChild key={item.community.id}>
+                      <Link href={`/${item.community.slug}/hive`} className="flex items-center gap-3 rounded-2xl border border-line p-3">
+                        <HexAvatar size={40} skin={swatch.skin} bg={swatch.bg} />
+                        <span className="min-w-0 flex-1">
+                          <b className="block truncate">{item.community.name}</b>
+                          <span className="text-xs text-muted">{item.membership.tier.name} · Level {item.membership.level}</span>
+                        </span>
+                      </Link>
+                    </SheetClose>
+                  )
+                })}
+              </div>
+            </SheetContent>
+          </Sheet>
+        )}
       </div>
-      <div className="mt-7 grid grid-cols-2 gap-[10px]">{communities.map(community=><Link key={community.slug} href={`/${community.slug}/hive`} className="flex h-[70px] min-w-0 items-center gap-2 rounded-[18px] border border-[#dedede] bg-white px-[10px] text-left">
-        <HexAvatar size={48} skin={community.skin} bg={community.bg}/><span className="min-w-0 flex-1 truncate text-[15px] font-semibold">{community.name}</span>{community.live&&<span className="size-[10px] shrink-0 rounded-full bg-[#d93f44]"/>}
-      </Link>)}</div>
+
+      {authLoading || (isAuthenticated && myCommunitiesQuery.isLoading) ? (
+        <p className="mt-5 text-sm text-muted">Loading your communities…</p>
+      ) : !isAuthenticated ? (
+        <div className="mt-5 rounded-[18px] border border-line bg-surface p-4 text-sm">
+          <p className="text-muted">Sign in to see your joined communities.</p>
+          <div className="mt-3 flex gap-2">
+            <Link href="/login?next=/home" className="inline-flex h-10 items-center rounded-full bg-accent px-4 text-sm font-bold text-white">Sign in</Link>
+            <Link href="/discover" className="inline-flex h-10 items-center rounded-full border border-line px-4 text-sm font-bold">Discover</Link>
+          </div>
+        </div>
+      ) : myCommunitiesQuery.isError ? (
+        <div className="mt-5 flex items-center justify-between rounded-[18px] bg-destructive/10 p-4 text-sm text-destructive">
+          <span>{getApiErrorMessage(myCommunitiesQuery.error)}</span>
+          <button type="button" onClick={() => myCommunitiesQuery.refetch()} className="font-bold underline">Retry</button>
+        </div>
+      ) : communities.length === 0 ? (
+        <div className="mt-5 rounded-[18px] border border-line bg-surface p-4 text-sm">
+          <p className="text-muted">You haven’t joined any communities yet.</p>
+          <Link href="/discover" className="mt-3 inline-flex h-10 items-center rounded-full bg-accent px-4 text-sm font-bold text-white">Explore communities</Link>
+        </div>
+      ) : (
+        <div className="mt-7 grid grid-cols-2 gap-[10px]">
+          {communities.map((item, idx) => {
+            const swatch = AVATAR_SWATCHES[idx % AVATAR_SWATCHES.length]
+            return (
+              <Link
+                key={item.community.id}
+                href={`/${item.community.slug}/hive`}
+                className="flex h-[70px] min-w-0 items-center gap-2 rounded-[18px] border border-[#dedede] bg-white px-[10px] text-left"
+              >
+                <HexAvatar size={48} skin={swatch.skin} bg={swatch.bg} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[15px] font-semibold">{item.community.name}</span>
+                  <span className="block truncate text-[11px] text-muted">{item.membership.tier.name}</span>
+                </span>
+              </Link>
+            )
+          })}
+        </div>
+      )}
     </section>
 
     <section className="mt-[18px]"><div className="flex items-center justify-between"><h2 className="text-[22px] font-bold">Live now</h2><span className="text-[15px] text-muted">2 of your communities</span></div>

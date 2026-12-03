@@ -1,7 +1,6 @@
 'use client'
 
 import { useState } from 'react'
-import { signIn } from 'next-auth/react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { AuthPanel } from '@/components/hive/AuthPanel'
@@ -10,11 +9,19 @@ import { HiveCard } from '@/components/hive/HiveCard'
 import { HiveField } from '@/components/hive/HiveField'
 import { HiveChip } from '@/components/hive/HiveChip'
 import { useLoginDialog } from '@/components/nav/account-prompt'
-import { useDemoSession } from '@/lib/demo-session'
+import { authApi, creatorApi, getApiErrorMessage, isApiError } from '@/lib/api'
+import { useHiveAuth } from '@/lib/hive-auth'
 
-export function RegisterForm({ googleEnabled, initialRole, destination }: { googleEnabled: boolean; initialRole: 'fan' | 'artiste'; destination?: string }) {
-  const demo = useDemoSession()
-  const mockAuthEnabled = demo.enabled
+export function RegisterForm({
+  googleEnabled,
+  initialRole,
+  destination,
+}: {
+  googleEnabled: boolean
+  initialRole: 'fan' | 'artiste'
+  destination?: string
+}) {
+  const { loginWithResponse } = useHiveAuth()
   const [role, setRole] = useState<'fan' | 'artiste'>(initialRole)
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -29,25 +36,38 @@ export function RegisterForm({ googleEnabled, initialRole, destination }: { goog
     e.preventDefault()
     setLoading(true)
     setError('')
+
     try {
-      if (mockAuthEnabled) {
-        demo.start({ name, role: role === 'artiste' ? 'ARTISTE' : 'FAN' })
-        router.replace(role === 'artiste' ? '/onboarding/artiste' : destination || '/home')
+      const res = await authApi.registerWithPassword(
+        {
+          email: email.trim(),
+          password,
+          display_name: name.trim() || undefined,
+        },
+        'web'
+      )
+
+      await loginWithResponse(res)
+
+      if (role === 'artiste') {
+        try {
+          await creatorApi.onboardCreator({
+            legal_name: name.trim() || undefined,
+          })
+        } catch {
+          // Onboarding page can complete creator onboarding if needed
+        }
+        router.replace('/onboarding/artiste')
         return
       }
 
-      const res = await fetch('/api/signup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password, name, role }),
-      })
-      const data = await res.json()
-      if (!res.ok) { setError(data?.error ?? 'Failed to create account'); setLoading(false); return }
-      const signInRes = await signIn('credentials', { email, password, redirect: false })
-      if (!signInRes?.ok || signInRes.error) { setError('Account created but login failed. Please try logging in.'); setLoading(false); return }
-      router.replace(role === 'artiste' ? '/onboarding/artiste' : destination || '/home')
-    } catch {
-      setError(mockAuthEnabled ? 'Could not start a demo session. Check your browser storage settings.' : 'Something went wrong')
+      router.replace(destination || '/home')
+    } catch (err) {
+      if (isApiError(err) && Object.keys(err.fieldErrors).length > 0) {
+        setError(Object.values(err.fieldErrors)[0])
+      } else {
+        setError(getApiErrorMessage(err, 'Failed to create account'))
+      }
     } finally {
       setLoading(false)
     }
@@ -80,7 +100,7 @@ export function RegisterForm({ googleEnabled, initialRole, destination }: { goog
           <HiveButton
             type="button"
             variant="ghost"
-            onClick={() => openLoginDialog?.()}
+            onClick={() => openLoginDialog ? openLoginDialog() : router.push('/login')}
             className="h-[52px] w-full text-[15px] shadow-[0_4px_0_var(--ink)] active:translate-y-[2px] active:shadow-[0_2px_0_var(--ink)]"
           >
             I have an account
@@ -94,30 +114,87 @@ export function RegisterForm({ googleEnabled, initialRole, destination }: { goog
   }
 
   return (
-    <AuthPanel title="Create your account" googleEnabled={googleEnabled} googleRedirectTo={'/account/continue' + (destination ? '?next=' + encodeURIComponent(destination) : '')} previewScreen="auth">
-      <HiveCard><form onSubmit={handleSubmit} className="space-y-4">
-        {error && <p role="alert" className="rounded-input border border-red p-3 text-sm text-red">{error}</p>}
-        <fieldset>
-          <legend className="mb-2 text-sm font-semibold">Account type</legend>
-          <div className="grid grid-cols-2 gap-2">
-            {(['fan', 'artiste'] as const).map(value => (
-              <label key={value} className="relative">
-                {/* Native radios preserve arrow-key navigation while the chip handles styling. */}
-                <input className="peer sr-only" type="radio" name="role" value={value} checked={role === value} onChange={() => setRole(value)} />
-                <HiveChip asChild active={role === value} className="w-full cursor-pointer peer-focus-visible:ring-2 peer-focus-visible:ring-accent">
-                  <span aria-pressed={undefined}>{value === 'fan' ? 'Fan' : 'Artiste'}</span>
-                </HiveChip>
-              </label>
-            ))}
-          </div>
-        </fieldset>
-        <HiveField label={role === 'artiste' ? 'Stage name' : 'Full name'} name="name" autoComplete="name" value={name} onChange={event => setName(event.target.value)} required />
-        <HiveField label="Email" name="email" type="email" autoComplete="email" placeholder="you@example.com" value={email} onChange={event => setEmail(event.target.value)} required />
-        <HiveField label="Password" name="password" type="password" autoComplete="new-password" value={password} onChange={event => setPassword(event.target.value)} required minLength={6} />
-        {mockAuthEnabled && <p className="text-sm text-muted">Preview signup creates a temporary session in this tab. It is not saved as an account.</p>}
-        <HiveButton type="submit" disabled={loading} className="w-full">{loading ? 'Creating account…' : 'Create account'}</HiveButton>
-        <p className="text-center text-sm text-muted"><Link href={'/login' + (destination ? '?next=' + encodeURIComponent(destination) : '')} className="font-bold text-accent-deep hover:underline">Log in</Link></p>
-      </form></HiveCard>
+    <AuthPanel
+      title="Create your account"
+      googleEnabled={googleEnabled}
+      googleRedirectTo={'/account/continue' + (destination ? '?next=' + encodeURIComponent(destination) : '')}
+      previewScreen="auth"
+    >
+      <HiveCard>
+        <form onSubmit={e => void handleSubmit(e)} className="space-y-4">
+          {error && (
+            <p role="alert" className="rounded-input border border-red p-3 text-sm text-red">
+              {error}
+            </p>
+          )}
+          <fieldset>
+            <legend className="mb-2 text-sm font-semibold">Account type</legend>
+            <div className="grid grid-cols-2 gap-2">
+              {(['fan', 'artiste'] as const).map(value => (
+                <label key={value} className="relative">
+                  {/* Native radios preserve arrow-key navigation while the chip handles styling. */}
+                  <input
+                    className="peer sr-only"
+                    type="radio"
+                    name="role"
+                    value={value}
+                    checked={role === value}
+                    onChange={() => setRole(value)}
+                  />
+                  <HiveChip
+                    asChild
+                    active={role === value}
+                    className="w-full cursor-pointer peer-focus-visible:ring-2 peer-focus-visible:ring-accent"
+                  >
+                    <span aria-pressed={undefined}>{value === 'fan' ? 'Fan' : 'Artiste'}</span>
+                  </HiveChip>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <HiveField
+            label={role === 'artiste' ? 'Stage name' : 'Full name'}
+            name="name"
+            autoComplete="name"
+            maxLength={60}
+            value={name}
+            onChange={event => setName(event.target.value)}
+            required
+          />
+          <HiveField
+            label="Email"
+            name="email"
+            type="email"
+            autoComplete="email"
+            placeholder="you@example.com"
+            value={email}
+            onChange={event => setEmail(event.target.value)}
+            required
+          />
+          <HiveField
+            label="Password"
+            name="password"
+            type="password"
+            autoComplete="new-password"
+            value={password}
+            onChange={event => setPassword(event.target.value)}
+            required
+            minLength={8}
+            maxLength={128}
+          />
+          <HiveButton type="submit" disabled={loading} className="w-full">
+            {loading ? 'Creating account…' : 'Create account'}
+          </HiveButton>
+          <p className="text-center text-sm text-muted">
+            <Link
+              href={'/login' + (destination ? '?next=' + encodeURIComponent(destination) : '')}
+              className="font-bold text-accent-deep hover:underline"
+            >
+              Log in
+            </Link>
+          </p>
+        </form>
+      </HiveCard>
     </AuthPanel>
   )
 }

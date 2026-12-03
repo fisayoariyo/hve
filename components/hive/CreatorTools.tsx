@@ -1,22 +1,23 @@
 'use client'
 
-import { Suspense, useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
+import { Suspense, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { ArrowLeft, Check, Copy, Plus, Trash2, Upload, Users } from 'lucide-react'
 import { HiveButton } from '@/components/hive/HiveButton'
 import { HiveCard } from '@/components/hive/HiveCard'
 import { Switch } from '@/components/ui/switch'
+import { getApiErrorMessage, isApiError, moderationApi, studioApi, type PriceInterval } from '@/lib/api'
+import { useHiveAuth } from '@/lib/hive-auth'
 import { usePrototype } from '@/lib/prototype-state'
 
 type ToolScreen = 'details' | 'team' | 'moderation' | 'quests' | 'pricing' | 'selar' | 'coupons' | 'failed-payments' | 'checkout' | 'integrations' | 'plans' | 'import'
-type TeamMember = { name: string; email: string; role: 'Owner' | 'Admin' | 'Moderator' | 'Finance' }
 type Quest = { name: string; action: string; xp: number; enabled: boolean }
 type Coupon = { code: string; offer: string; used: number; limit: number; enabled: boolean; expiry?: string }
 type ProductLink = { name: string; type: string; price: number; buyers: number; access: string }
 type FailedPayment = { name: string; tier: string; amount: number; failedOn: string; reminders: number; recovered: boolean; reason: string; next: string; tries: number }
 type CommunityDetails = { name: string; slug: string; category: string; about: string; city: string; visibility: 'public' | 'unlisted' | 'private' }
-type ModerationSettings = { blockedWords: string[]; slowMode: string; holdNewMemberLinks: boolean; reviewFirstPost: boolean; autoFlag: boolean }
 type GameSettings = { levels: { name: string; xp: number }[]; actions: { name: string; xp: number }[] }
 type RecoverySettings = { tries: string; days: string; grace: string; remind: boolean; winback: boolean }
 
@@ -35,11 +36,6 @@ const SCREEN_TITLES: Record<ToolScreen, string> = {
   import: 'Import a group',
 }
 
-const INITIAL_TEAM: TeamMember[] = [
-  { name: 'Ayo Halo', email: 'ayo@halohouse.com', role: 'Owner' },
-  { name: 'Ada Nwosu', email: 'ada@halohouse.com', role: 'Admin' },
-  { name: 'Dayo Ojo', email: 'dayo@gmail.com', role: 'Moderator' },
-]
 const INITIAL_QUESTS: Quest[] = [
   { name: 'Vote in a poll', action: 'Vote in any community poll', xp: 20, enabled: true },
   { name: 'Say hi in Wins', action: 'Post an introduction', xp: 50, enabled: true },
@@ -65,21 +61,6 @@ const INITIAL_GAME_SETTINGS: GameSettings = {
   actions: [{ name: 'Post in the feed', xp: 10 }, { name: 'Comment', xp: 3 }, { name: 'Join a live', xp: 25 }, { name: 'Buy a drop', xp: 15 }, { name: '7-day streak', xp: 50 }],
 }
 const INITIAL_RECOVERY: RecoverySettings = { tries: '3', days: '7', grace: '3', remind: true, winback: true }
-const INITIAL_DETAILS: CommunityDetails = {
-  name: 'Halo House',
-  slug: 'halo-house',
-  category: 'Music',
-  about: 'A home for the music, the process and the people who make it.',
-  city: 'Lagos',
-  visibility: 'public',
-}
-const INITIAL_MODERATION: ModerationSettings = {
-  blockedWords: ['cheap followers', 'DM me for promo', 'scam'],
-  slowMode: 'Off',
-  holdNewMemberLinks: true,
-  reviewFirstPost: true,
-  autoFlag: true,
-}
 const INTEGRATIONS = [
   ['Meta Pixel', 'Track joins and sales from Instagram ads'],
   ['Google Analytics', 'See where visitors come from'],
@@ -88,6 +69,25 @@ const INTEGRATIONS = [
   ['WhatsApp Business', 'Send reminders and receipts on WhatsApp'],
   ['Discord', 'Give Inner Circle a Discord role'],
 ] as const
+const COMMUNITY_CATEGORIES = [
+  'music',
+  'comedy',
+  'coaching',
+  'education',
+  'fitness',
+  'art',
+  'film',
+  'gaming',
+  'tech',
+  'business',
+  'faith',
+  'fashion',
+  'food',
+  'lifestyle',
+  'sports',
+  'other',
+] as const
+
 const PLANS = [
   { id: 'starter', name: 'Starter', price: 'Free', fee: '10% fee', features: ['1 community, 3 products', 'Live and gifting', 'Colours only', '3 Jenny AI sessions a month', '4 email broadcasts'] },
   { id: 'pro', name: 'Pro', price: '₦15,000/mo', fee: '7% fee', features: ['Unlimited products and masterclasses', 'Ticketed lives', 'Fonts, icons, labels, domain', 'Full Jenny AI', 'All email journeys'] },
@@ -96,11 +96,6 @@ const PLANS = [
 
 const naira = (value: number) => `₦${value.toLocaleString('en-NG')}`
 const listGuard = <T,>(value: unknown, guard: (item: unknown) => item is T): value is T[] => Array.isArray(value) && value.every(guard)
-const isTeamMember = (item: unknown): item is TeamMember => {
-  if (!item || typeof item !== 'object') return false
-  const member = item as Record<string, unknown>
-  return typeof member.name === 'string' && typeof member.email === 'string' && ['Owner', 'Admin', 'Moderator', 'Finance'].includes(String(member.role))
-}
 const isQuest = (item: unknown): item is Quest => {
   if (!item || typeof item !== 'object') return false
   const quest = item as Record<string, unknown>
@@ -120,16 +115,6 @@ const isFailedPayment = (item: unknown): item is FailedPayment => {
   if (!item || typeof item !== 'object') return false
   const payment = item as Record<string, unknown>
   return typeof payment.name === 'string' && typeof payment.tier === 'string' && Number.isFinite(payment.amount) && typeof payment.recovered === 'boolean' && typeof payment.reason === 'string' && typeof payment.next === 'string' && Number.isFinite(payment.tries)
-}
-const isCommunityDetails = (item: unknown): item is CommunityDetails => {
-  if (!item || typeof item !== 'object') return false
-  const details = item as Record<string, unknown>
-  return typeof details.name === 'string' && typeof details.slug === 'string' && typeof details.category === 'string' && typeof details.about === 'string' && typeof details.city === 'string' && ['public', 'unlisted', 'private'].includes(String(details.visibility))
-}
-const isModerationSettings = (item: unknown): item is ModerationSettings => {
-  if (!item || typeof item !== 'object') return false
-  const settings = item as Record<string, unknown>
-  return Array.isArray(settings.blockedWords) && settings.blockedWords.every(word => typeof word === 'string') && typeof settings.slowMode === 'string' && ['Off', '10 sec', '30 sec', '2 min'].includes(settings.slowMode) && typeof settings.holdNewMemberLinks === 'boolean' && typeof settings.reviewFirstPost === 'boolean' && typeof settings.autoFlag === 'boolean'
 }
 const isGameSettings = (item: unknown): item is GameSettings => {
   if (!item || typeof item !== 'object') return false
@@ -152,27 +137,45 @@ function CreatorToolsContent() {
   const requested = searchParams.get('screen')
   const screen: ToolScreen = requested && Object.prototype.hasOwnProperty.call(SCREEN_TITLES, requested) ? requested as ToolScreen : 'import'
   const { state, showToast, openModal } = usePrototype()
+  const queryClient = useQueryClient()
+  const {
+    user,
+    creator,
+    activeCreatorCommunityId,
+    activeCreatorCommunity,
+    isAuthenticated,
+    refreshCreator,
+  } = useHiveAuth()
+  const cid = activeCreatorCommunityId
   const [loadError, setLoadError] = useState('')
-  const [team, setTeam] = useState(INITIAL_TEAM)
   const [quests, setQuests] = useState(INITIAL_QUESTS)
   const [coupons, setCoupons] = useState(INITIAL_COUPONS)
   const [products, setProducts] = useState(INITIAL_PRODUCTS)
   const [failedPayments, setFailedPayments] = useState(INITIAL_FAILED)
-  const [newTeamEmail, setNewTeamEmail] = useState('')
-  const [newTeamRole, setNewTeamRole] = useState<TeamMember['role']>('Moderator')
+  const [newStaffUserId, setNewStaffUserId] = useState('')
+  const [newStaffRole, setNewStaffRole] = useState<'admin' | 'moderator' | 'finance'>('moderator')
+  const [staffError, setStaffError] = useState('')
   const [newQuest, setNewQuest] = useState({ name: '', action: '', xp: '20' })
   const [couponFormOpen, setCouponFormOpen] = useState(false)
   const [questFormOpen, setQuestFormOpen] = useState(false)
-  const [moderation, setModeration] = useState(INITIAL_MODERATION)
-  const [communityDetails, setCommunityDetails] = useState(INITIAL_DETAILS)
+  const [detailsDraft, setDetailsDraft] = useState<Partial<CommunityDetails & { tagline: string; member_word: string }>>({})
+  const [detailsError, setDetailsError] = useState('')
   const [wordDraft, setWordDraft] = useState('')
-  const [reviewItems, setReviewItems] = useState([
-    { id: 'review-1', space: 'Beat Feedback', member: 'Kay Martins', text: 'Buy cheap followers at likes.ng', reason: 'Blocked word' },
-    { id: 'review-2', space: 'Studio Q&A', member: 'New member', text: 'Check my page https://bit.ly/x1', reason: 'Link from a new member' },
-  ])
+  const [moderationError, setModerationError] = useState('')
   const [integrations, setIntegrations] = useState([true, true, false, false, true, false])
-  const [currentPlan, setCurrentPlan] = useState('label')
-  const [pricing, setPricing] = useState({ monthly: '5000', yearly: '50000', lifetime: '150000', payWhatYouWant: '2000', trial: '7', monthlyEnabled: true, yearlyEnabled: true, lifetimeEnabled: false, payWhatYouWantEnabled: false })
+  const [selectedTierId, setSelectedTierId] = useState('')
+  const [pricingOverrides, setPricingOverrides] = useState<Record<string, {
+    monthly?: string
+    yearly?: string
+    lifetime?: string
+    payWhatYouWant?: string
+    trial?: string
+    monthlyEnabled?: boolean
+    yearlyEnabled?: boolean
+    lifetimeEnabled?: boolean
+    payWhatYouWantEnabled?: boolean
+  }>>({})
+  const [pricingError, setPricingError] = useState('')
   const [checkout, setCheckout] = useState({ USD: true, GHS: true, KES: true, GBP: false, vat: false, reminders: true, phone: 'optional', note: 'Thanks for supporting the studio!' })
   const [couponCode, setCouponCode] = useState({ code: '', discount: '10', discountType: 'percent', audience: 'Everything', limit: '100', expiry: '' })
   const [gameSettings, setGameSettings] = useState(INITIAL_GAME_SETTINGS)
@@ -184,10 +187,246 @@ function CreatorToolsContent() {
   const [importCount, setImportCount] = useState(0)
   const [inviteCount, setInviteCount] = useState(0)
   const [importTier, setImportTier] = useState('free')
-  const [inviteMessage, setInviteMessage] = useState("We're moving from the group to Halo House. Same people, better home: drops, lives and the masterclass in one place. Tap to join:")
+  const [inviteMessage, setInviteMessage] = useState("We're moving from the group to our community on Hive. Tap to join:")
   const [sendWhatsApp, setSendWhatsApp] = useState(true)
   const [importError, setImportError] = useState('')
   const [loaded, setLoaded] = useState(false)
+
+  const studioQuery = useQuery({
+    queryKey: ['studio', cid],
+    queryFn: () => studioApi.getStudio(cid!),
+    enabled: isAuthenticated && Boolean(cid) && screen === 'details',
+  })
+
+  const staffQuery = useQuery({
+    queryKey: ['staff', cid],
+    queryFn: () => studioApi.listStaff(cid!),
+    enabled: isAuthenticated && Boolean(cid) && screen === 'team',
+  })
+
+  const modQueueQuery = useQuery({
+    queryKey: ['moderation-queue', cid],
+    queryFn: () => moderationApi.getModerationQueue(cid!),
+    enabled: isAuthenticated && Boolean(cid) && screen === 'moderation',
+  })
+
+  const modSettingsQuery = useQuery({
+    queryKey: ['moderation-settings', cid],
+    queryFn: () => moderationApi.getModerationSettings(cid!),
+    enabled: isAuthenticated && Boolean(cid) && screen === 'moderation',
+  })
+
+  const tiersQuery = useQuery({
+    queryKey: ['tiers', cid],
+    queryFn: () => studioApi.listTiers(cid!),
+    enabled: isAuthenticated && Boolean(cid) && screen === 'pricing',
+  })
+
+  const paidTiers = useMemo(
+    () => (tiersQuery.data?.data ?? []).filter(tier => !tier.is_free),
+    [tiersQuery.data]
+  )
+  const activePricingTier = useMemo(
+    () => paidTiers.find(t => t.id === selectedTierId) ?? paidTiers[0] ?? null,
+    [paidTiers, selectedTierId]
+  )
+
+  const serverCommunity = studioQuery.data?.community
+  const communityDetails: CommunityDetails = {
+    name: detailsDraft.name ?? serverCommunity?.name ?? '',
+    slug: serverCommunity?.slug ?? '',
+    category: detailsDraft.category ?? serverCommunity?.category ?? 'music',
+    about: detailsDraft.about ?? serverCommunity?.about ?? '',
+    city: detailsDraft.city ?? serverCommunity?.city ?? '',
+    visibility: detailsDraft.visibility ?? serverCommunity?.visibility ?? 'public',
+  }
+  const taglineDraft = detailsDraft.tagline ?? serverCommunity?.tagline ?? ''
+  const memberWordDraft = detailsDraft.member_word ?? serverCommunity?.member_word ?? ''
+  const setCommunityDetails = (updater: (current: CommunityDetails) => CommunityDetails) => {
+    setDetailsDraft(prev => {
+      const next = updater({
+        name: prev.name ?? serverCommunity?.name ?? '',
+        slug: serverCommunity?.slug ?? '',
+        category: prev.category ?? serverCommunity?.category ?? 'music',
+        about: prev.about ?? serverCommunity?.about ?? '',
+        city: prev.city ?? serverCommunity?.city ?? '',
+        visibility: prev.visibility ?? serverCommunity?.visibility ?? 'public',
+      })
+      return { ...prev, ...next }
+    })
+  }
+
+  const basePricing = useMemo(() => {
+    if (!activePricingTier) {
+      return {
+        monthly: '5000',
+        yearly: '50000',
+        lifetime: '150000',
+        payWhatYouWant: '2000',
+        trial: '7',
+        monthlyEnabled: true,
+        yearlyEnabled: false,
+        lifetimeEnabled: false,
+        payWhatYouWantEnabled: false,
+      }
+    }
+    const monthPrice = activePricingTier.prices.find(p => p.interval === 'month')
+    const yearPrice = activePricingTier.prices.find(p => p.interval === 'year')
+    const lifetimePrice = activePricingTier.prices.find(p => p.interval === 'lifetime')
+    return {
+      monthly: monthPrice ? String(Math.round(monthPrice.price.amount / 100)) : '5000',
+      yearly: yearPrice ? String(Math.round(yearPrice.price.amount / 100)) : '50000',
+      lifetime: lifetimePrice ? String(Math.round(lifetimePrice.price.amount / 100)) : '150000',
+      payWhatYouWant: monthPrice?.pwyw_min ? String(Math.round(monthPrice.pwyw_min.amount / 100)) : '2000',
+      trial: String(activePricingTier.trial_days ?? 0),
+      monthlyEnabled: Boolean(monthPrice),
+      yearlyEnabled: Boolean(yearPrice),
+      lifetimeEnabled: Boolean(lifetimePrice),
+      payWhatYouWantEnabled: Boolean(monthPrice?.pwyw_min),
+    }
+  }, [activePricingTier])
+
+  const pricing = {
+    ...basePricing,
+    ...(activePricingTier ? pricingOverrides[activePricingTier.id] : undefined),
+  }
+
+  const setPricing = (
+    updater: (current: typeof basePricing) => typeof basePricing
+  ) => {
+    if (!activePricingTier) return
+    setPricingOverrides(prev => {
+      const current = { ...basePricing, ...prev[activePricingTier.id] }
+      return { ...prev, [activePricingTier.id]: updater(current) }
+    })
+  }
+
+  const updateCommunityMutation = useMutation({
+    mutationFn: (body: Parameters<typeof studioApi.updateCommunity>[1]) =>
+      studioApi.updateCommunity(cid!, body),
+    onSuccess: async () => {
+      setDetailsDraft({})
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['studio', cid] }),
+        refreshCreator(),
+      ])
+      setDetailsError('')
+      showToast('Community details saved.')
+    },
+    onError: error => setDetailsError(getApiErrorMessage(error)),
+  })
+
+  const addStaffMutation = useMutation({
+    mutationFn: (body: { user_id: string; role: 'admin' | 'moderator' | 'finance' }) =>
+      studioApi.addStaff(cid!, body),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['staff', cid] })
+      setNewStaffUserId('')
+      setStaffError('')
+      showToast('Team member added.')
+    },
+    onError: error => setStaffError(getApiErrorMessage(error)),
+  })
+
+  const setStaffRoleMutation = useMutation({
+    mutationFn: ({ uid, role }: { uid: string; role: 'admin' | 'moderator' | 'finance' }) =>
+      studioApi.setStaffRole(cid!, uid, { role }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['staff', cid] })
+      showToast('Role updated.')
+    },
+    onError: error => showToast(getApiErrorMessage(error)),
+  })
+
+  const removeStaffMutation = useMutation({
+    mutationFn: (uid: string) => studioApi.removeStaff(cid!, uid),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['staff', cid] })
+      showToast('Removed from team.')
+    },
+    onError: error => showToast(getApiErrorMessage(error)),
+  })
+
+  const moderateMutation = useMutation({
+    mutationFn: (payload: Parameters<typeof moderationApi.moderate>[1]) =>
+      moderationApi.moderate(cid!, payload),
+    onSuccess: async (_, variables) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['moderation-queue', cid] }),
+        queryClient.invalidateQueries({ queryKey: ['feed', cid] }),
+      ])
+      showToast(variables.action === 'approve' ? 'Approved.' : 'Removed.')
+    },
+    onError: error => showToast(getApiErrorMessage(error)),
+  })
+
+  const updateModSettingsMutation = useMutation({
+    mutationFn: (body: Parameters<typeof moderationApi.updateModerationSettings>[1]) =>
+      moderationApi.updateModerationSettings(cid!, body),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['moderation-settings', cid] })
+      setModerationError('')
+      showToast('Moderation settings updated.')
+    },
+    onError: error => setModerationError(getApiErrorMessage(error)),
+  })
+
+  const savePricingMutation = useMutation({
+    mutationFn: async () => {
+      if (!cid || !activePricingTier) throw new Error('Select a paid tier first.')
+      const trialDays = Number(pricing.trial) || 0
+      if (trialDays !== activePricingTier.trial_days) {
+        await studioApi.updateTier(cid, activePricingTier.id, { trial_days: trialDays })
+      }
+      const monthlyNaira = Number(pricing.monthly)
+      const pwywNaira = Number(pricing.payWhatYouWant)
+      const intervals: {
+        interval: PriceInterval
+        enabled: boolean
+        amountNaira: number
+        pwywMinNaira?: number
+      }[] = [
+        {
+          interval: 'month',
+          enabled: pricing.monthlyEnabled,
+          amountNaira: monthlyNaira,
+          pwywMinNaira: pricing.payWhatYouWantEnabled ? pwywNaira : undefined,
+        },
+        { interval: 'year', enabled: pricing.yearlyEnabled, amountNaira: Number(pricing.yearly) },
+        { interval: 'lifetime', enabled: pricing.lifetimeEnabled, amountNaira: Number(pricing.lifetime) },
+      ]
+
+      for (const item of intervals) {
+        const existing = activePricingTier.prices.find(p => p.interval === item.interval)
+        if (item.enabled) {
+          if (!Number.isFinite(item.amountNaira) || item.amountNaira < 100) {
+            throw new Error(`The ${item.interval} price must be at least ₦100.`)
+          }
+          const body: { amount: number; pwyw_min?: number } = {
+            amount: Math.round(item.amountNaira * 100),
+          }
+          if (item.pwywMinNaira !== undefined) {
+            if (!Number.isFinite(item.pwywMinNaira) || item.pwywMinNaira < 100) {
+              throw new Error('Minimum pay-what-you-want price must be at least ₦100.')
+            }
+            body.pwyw_min = Math.round(item.pwywMinNaira * 100)
+          }
+          await studioApi.setTierPrice(cid, activePricingTier.id, item.interval, body)
+        } else if (existing) {
+          await studioApi.removeTierPrice(cid, activePricingTier.id, item.interval)
+        }
+      }
+    },
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['tiers', cid] }),
+        queryClient.invalidateQueries({ queryKey: ['studio', cid] }),
+      ])
+      setPricingError('')
+      showToast('Pricing updated.')
+    },
+    onError: error => setPricingError(getApiErrorMessage(error)),
+  })
 
   const persist = <T,>(key: string, value: T) => {
     if (state.x.guest) {
@@ -207,11 +446,6 @@ function CreatorToolsContent() {
     }
   }
 
-  const saveTeam = (next: TeamMember[]) => {
-    if (!persist('team', next)) return false
-    setTeam(next)
-    return true
-  }
   const saveQuests = (next: Quest[]) => {
     if (!persist('quests', next)) return false
     setQuests(next)
@@ -232,14 +466,6 @@ function CreatorToolsContent() {
     setFailedPayments(next)
     return true
   }
-  const updateModeration = (patch: Partial<ModerationSettings>) => {
-    const next = { ...moderation, ...patch }
-    if (persist('moderation', next)) {
-      setModeration(next)
-      return true
-    }
-    return false
-  }
   const updateRecovery = (patch: Partial<RecoverySettings>) => {
     const next = { ...recovery, ...patch }
     if (!persist('recovery', next)) return false
@@ -257,32 +483,17 @@ function CreatorToolsContent() {
         if (!listGuard(parsed, guard)) throw new Error(`Saved ${key} data has an invalid format.`)
         return parsed
       }
-      const savedTeam = readList('team', isTeamMember)
       const savedQuests = readList('quests', isQuest)
       const savedCoupons = readList('coupons', isCoupon)
       const savedProducts = readList('selar-products', isProductLink)
       const savedFailedPayments = readList('failed-payments', isFailedPayment)
-      const savedDetails = localStorage.getItem('nectrr-hive.creator-community-details.v1')
-      const savedModeration = localStorage.getItem('nectrr-hive.creator-moderation.v1')
       const savedGame = localStorage.getItem('nectrr-hive.creator-game-settings.v1')
       const savedRecovery = localStorage.getItem('nectrr-hive.creator-recovery.v1')
-      const savedReviewItems = localStorage.getItem('nectrr-hive.creator-review-items.v1')
       const savedBuyerInvites = localStorage.getItem('nectrr-hive.creator-selar-invites.v1')
-      if (savedTeam) setTeam(savedTeam)
       if (savedQuests) setQuests(savedQuests)
       if (savedCoupons) setCoupons(savedCoupons)
       if (savedProducts) setProducts(savedProducts)
       if (savedFailedPayments) setFailedPayments(savedFailedPayments)
-      if (savedDetails) {
-        const parsed: unknown = JSON.parse(savedDetails)
-        if (!isCommunityDetails(parsed)) throw new Error('Saved community details have an invalid format.')
-        setCommunityDetails(parsed)
-      }
-      if (savedModeration) {
-        const parsed: unknown = JSON.parse(savedModeration)
-        if (!isModerationSettings(parsed)) throw new Error('Saved moderation settings have an invalid format.')
-        setModeration(parsed)
-      }
       if (savedGame) {
         const parsed: unknown = JSON.parse(savedGame)
         if (!isGameSettings(parsed)) throw new Error('Saved quest settings have an invalid format.')
@@ -293,24 +504,15 @@ function CreatorToolsContent() {
         if (!isRecoverySettings(parsed)) throw new Error('Saved payment recovery settings have an invalid format.')
         setRecovery(parsed)
       }
-      if (savedReviewItems) {
-        const parsed: unknown = JSON.parse(savedReviewItems)
-        if (!Array.isArray(parsed) || parsed.some(item => !item || typeof item.id !== 'string' || typeof item.text !== 'string')) throw new Error('Saved review items have an invalid format.')
-        setReviewItems(parsed)
-      }
       if (savedBuyerInvites === 'true') setPastBuyersInvited(true)
       const savedCheckout = localStorage.getItem('nectrr-hive.creator-checkout.v1')
       if (savedCheckout) setCheckout(current => ({ ...current, ...JSON.parse(savedCheckout) }))
-      const savedPricing = localStorage.getItem('nectrr-hive.creator-pricing.v1')
-      if (savedPricing) setPricing(current => ({ ...current, ...JSON.parse(savedPricing) }))
       const savedIntegrations = localStorage.getItem('nectrr-hive.creator-integrations.v1')
       if (savedIntegrations) {
         const parsed: unknown = JSON.parse(savedIntegrations)
         if (Array.isArray(parsed) && parsed.length === INTEGRATIONS.length && parsed.every(value => typeof value === 'boolean')) setIntegrations(parsed)
         else throw new Error('Saved integration settings have an invalid format.')
       }
-      const savedPlan = localStorage.getItem('nectrr-hive.creator-plan.v1')
-      if (savedPlan && ['starter', 'pro', 'label'].includes(savedPlan)) setCurrentPlan(savedPlan)
     } catch {
       setLoadError('Some saved Creator tools data could not be loaded.')
     } finally {
@@ -327,15 +529,14 @@ function CreatorToolsContent() {
 
   const addTeamMember = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (state.x.guest) return openModal('account')
-    if (state.x.offline) return showToast('No internet connection. Invite was not sent.')
-    const email = newTeamEmail.trim().toLowerCase()
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return showToast('Enter a valid email address.')
-    if (team.some(member => member.email.toLowerCase() === email)) return showToast('That person is already on the team.')
-    if (saveTeam([...team, { name: email.split('@')[0], email, role: newTeamRole }])) {
-      setNewTeamEmail('')
-      showToast(`Invite sent to ${email}.`)
+    if (!cid) return
+    const trimmed = newStaffUserId.trim()
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trimmed)) {
+      setStaffError('Enter a valid user UUID.')
+      return
     }
+    setStaffError('')
+    addStaffMutation.mutate({ user_id: trimmed, role: newStaffRole })
   }
 
   const addQuest = (event: FormEvent<HTMLFormElement>) => {
@@ -370,10 +571,21 @@ function CreatorToolsContent() {
 
   const saveCommunityDetails = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (state.x.guest) return openModal('account')
-    if (state.x.offline) return showToast('No internet connection. Community details were not saved.')
-    if (!communityDetails.name.trim() || !/^[a-z0-9-]+$/.test(communityDetails.slug)) return showToast('Enter a community name and a link using lowercase letters, numbers or hyphens.')
-    if (persist('community-details', { ...communityDetails, name: communityDetails.name.trim(), slug: communityDetails.slug.trim() })) showToast('Community details saved.')
+    if (!cid) return
+    if (communityDetails.name.trim().length < 2) {
+      setDetailsError('Community name must be at least 2 characters.')
+      return
+    }
+    setDetailsError('')
+    updateCommunityMutation.mutate({
+      name: communityDetails.name.trim(),
+      category: communityDetails.category,
+      about: communityDetails.about.trim(),
+      city: communityDetails.city.trim(),
+      tagline: taglineDraft.trim(),
+      member_word: memberWordDraft.trim() || undefined,
+      visibility: communityDetails.visibility,
+    })
   }
 
   const retryPayment = (payment: FailedPayment, index: number) => {
@@ -385,16 +597,6 @@ function CreatorToolsContent() {
       return
     }
     if (saveFailed(failedPayments.filter((_, i) => i !== index))) showToast(`Payment went through · ${payment.name.split(' ')[0]} keeps Inner Circle.`)
-  }
-
-  const resolveReviewItem = (id: string, action: 'Approved' | 'Removed') => {
-    if (state.x.guest) return openModal('account')
-    if (state.x.offline) return showToast(`No internet connection. The item was not ${action.toLowerCase()}.`)
-    const next = reviewItems.filter(item => item.id !== id)
-    if (persist('review-items', next)) {
-      setReviewItems(next)
-      showToast(`Post ${action.toLowerCase()}.`)
-    }
   }
 
   const readImportFile = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -464,45 +666,347 @@ function CreatorToolsContent() {
       {heading}
       {loadError && <p role="alert" className="rounded-xl bg-destructive/10 p-3 text-sm text-destructive">{loadError}</p>}
 
-      {screen === 'team' && <>
-        <HiveCard className="divide-y divide-line">
-          {team.map((member, index) => <div key={member.email} className="flex min-h-16 items-center gap-3 py-2">
-            <span className="grid size-10 shrink-0 place-items-center rounded-full bg-soft text-accent-deep"><Users size={18} /></span>
-            <div className="min-w-0 flex-1"><b className="block truncate">{member.name}</b><span className="text-xs text-muted">{member.email}</span></div>
-            {member.role === 'Owner' ? <span className="rounded-full bg-ink px-3 py-1 text-xs font-bold text-white">Owner</span> : <>
-              <select aria-label={`Role for ${member.name}`} value={member.role} onChange={event => saveTeam(team.map((item, i) => i === index ? { ...item, role: event.target.value as TeamMember['role'] } : item))} className="h-10 rounded-lg border border-line bg-page px-2 text-sm">
-                <option>Admin</option><option>Moderator</option><option>Finance</option>
-              </select>
-              <button type="button" aria-label={`Remove ${member.name}`} onClick={() => saveTeam(team.filter((_, i) => i !== index))} className="grid size-10 place-items-center rounded-full text-muted hover:bg-page"><Trash2 size={16} /></button>
-            </>}
-          </div>)}
-        </HiveCard>
-        <HiveCard className="space-y-3 p-4"><h2 className="font-bold">Invite someone</h2><form onSubmit={addTeamMember} className="space-y-3">
-          <label className="block text-sm">Email<input type="email" required value={newTeamEmail} onChange={event => setNewTeamEmail(event.target.value)} placeholder="name@email.com" className="mt-1 h-11 w-full rounded-lg border border-line bg-page px-3" /></label>
-          <label className="block text-sm">Role<select value={newTeamRole} onChange={event => setNewTeamRole(event.target.value as TeamMember['role'])} className="mt-1 h-11 w-full rounded-lg border border-line bg-page px-3"><option>Moderator</option><option>Admin</option><option>Finance</option></select></label>
-          <HiveButton type="submit">Send invite</HiveButton>
-        </form></HiveCard>
-        <HiveCard className="space-y-3 p-4"><h2 className="font-bold">What each role can do</h2><p className="text-sm"><b>Admin</b> · Everything except payouts and deleting the community</p><p className="text-sm"><b>Moderator</b> · Remove posts, mute and ban members, review reports</p><p className="text-sm"><b>Finance</b> · See sales and payouts, issue refunds</p></HiveCard>
-      </>}
+      {screen === 'team' && (
+        !isAuthenticated || !cid ? (
+          <HiveCard className="p-6 text-center text-sm text-muted">
+            Sign in with a creator community to manage team roles.
+          </HiveCard>
+        ) : staffQuery.isLoading ? (
+          <HiveCard className="p-6 text-center text-sm text-muted">Loading team…</HiveCard>
+        ) : staffQuery.isError ? (
+          <HiveCard className="space-y-3 p-6 text-center">
+            <p className="text-sm text-destructive">{getApiErrorMessage(staffQuery.error)}</p>
+            <HiveButton variant="ghost" onClick={() => staffQuery.refetch()}>Retry</HiveButton>
+          </HiveCard>
+        ) : (
+          <>
+            <HiveCard className="divide-y divide-line">
+              {(staffQuery.data?.data ?? []).map(member => {
+                const isOwnerViewer = activeCreatorCommunity?.role === 'owner'
+                const canRemove = member.role !== 'owner' && (isOwnerViewer || member.user_id === user?.id)
+                return (
+                  <div key={member.user_id} className="flex min-h-16 items-center gap-3 py-2">
+                    <span className="grid size-10 shrink-0 place-items-center rounded-full bg-soft text-accent-deep"><Users size={18} /></span>
+                    <div className="min-w-0 flex-1">
+                      <b className="block truncate">{member.display_name}</b>
+                      <span className="block truncate text-xs text-muted">{member.user_id}</span>
+                    </div>
+                    {member.role === 'owner' ? (
+                      <span className="rounded-full bg-ink px-3 py-1 text-xs font-bold text-white">Owner</span>
+                    ) : (
+                      <>
+                        <select
+                          aria-label={`Role for ${member.display_name}`}
+                          disabled={!isOwnerViewer || setStaffRoleMutation.isPending}
+                          value={member.role}
+                          onChange={event =>
+                            setStaffRoleMutation.mutate({
+                              uid: member.user_id,
+                              role: event.target.value as 'admin' | 'moderator' | 'finance',
+                            })
+                          }
+                          className="h-10 rounded-lg border border-line bg-page px-2 text-sm capitalize disabled:opacity-60"
+                        >
+                          <option value="admin">Admin</option>
+                          <option value="moderator">Moderator</option>
+                          <option value="finance">Finance</option>
+                        </select>
+                        {canRemove && (
+                          <button
+                            type="button"
+                            aria-label={`Remove ${member.display_name}`}
+                            disabled={removeStaffMutation.isPending}
+                            onClick={() => removeStaffMutation.mutate(member.user_id)}
+                            className="grid size-10 place-items-center rounded-full text-muted hover:bg-page"
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )
+              })}
+            </HiveCard>
+            {activeCreatorCommunity?.role === 'owner' && (
+              <HiveCard className="space-y-3 p-4">
+                <h2 className="font-bold">Add a team member</h2>
+                <form onSubmit={addTeamMember} className="space-y-3">
+                  {staffError && <p role="alert" className="text-xs text-destructive">{staffError}</p>}
+                  <label className="block text-sm">
+                    User ID (UUID)
+                    <input
+                      type="text"
+                      required
+                      value={newStaffUserId}
+                      onChange={event => setNewStaffUserId(event.target.value)}
+                      placeholder="00000000-0000-0000-0000-000000000000"
+                      className="mt-1 h-11 w-full rounded-lg border border-line bg-page px-3"
+                    />
+                  </label>
+                  <label className="block text-sm">
+                    Role
+                    <select
+                      value={newStaffRole}
+                      onChange={event => setNewStaffRole(event.target.value as 'admin' | 'moderator' | 'finance')}
+                      className="mt-1 h-11 w-full rounded-lg border border-line bg-page px-3"
+                    >
+                      <option value="moderator">Moderator</option>
+                      <option value="admin">Admin</option>
+                      <option value="finance">Finance</option>
+                    </select>
+                  </label>
+                  <HiveButton type="submit" disabled={addStaffMutation.isPending}>
+                    {addStaffMutation.isPending ? 'Adding…' : 'Add to team'}
+                  </HiveButton>
+                </form>
+              </HiveCard>
+            )}
+            <HiveCard className="space-y-3 p-4"><h2 className="font-bold">What each role can do</h2><p className="text-sm"><b>Admin</b> · Everything except payouts and deleting the community</p><p className="text-sm"><b>Moderator</b> · Remove posts, mute and ban members, review reports</p><p className="text-sm"><b>Finance</b> · See sales and payouts, issue refunds</p></HiveCard>
+          </>
+        )
+      )}
 
-      {screen === 'details' && <form onSubmit={saveCommunityDetails} className="space-y-3">
-        <HiveCard className="space-y-3 p-4">
-          <label className="block text-sm">Name<input required value={communityDetails.name} onChange={event => setCommunityDetails(current => ({ ...current, name: event.target.value }))} className="mt-1 h-11 w-full rounded-lg border border-line bg-page px-3" /></label>
-          <label className="block text-sm">Link<div className="mt-1 flex items-center rounded-lg border border-line bg-page pl-3"><span className="shrink-0 text-xs text-muted">nectrr.example/</span><input aria-label="Community link" required value={communityDetails.slug} onChange={event => setCommunityDetails(current => ({ ...current, slug: event.target.value.toLowerCase() }))} className="h-11 min-w-0 flex-1 rounded-r-lg bg-transparent px-2" /></div></label>
-          <label className="block text-sm">Category<select value={communityDetails.category} onChange={event => setCommunityDetails(current => ({ ...current, category: event.target.value }))} className="mt-1 h-11 w-full rounded-lg border border-line bg-page px-3">{['Music', 'Comedy', 'Fitness', 'Education', 'Faith', 'Business', 'Beauty', 'Gaming'].map(category => <option key={category}>{category}</option>)}</select></label>
-          <label className="block text-sm">About<textarea rows={3} value={communityDetails.about} onChange={event => setCommunityDetails(current => ({ ...current, about: event.target.value }))} className="mt-1 w-full rounded-lg border border-line bg-page p-3" /></label>
-          <label className="block text-sm">City<input value={communityDetails.city} onChange={event => setCommunityDetails(current => ({ ...current, city: event.target.value }))} className="mt-1 h-11 w-full rounded-lg border border-line bg-page px-3" /></label>
-        </HiveCard>
-        <HiveCard className="space-y-3 p-4"><h2 className="font-bold">Who can find it</h2>{([['public', 'Anyone, listed in Discover'], ['unlisted', 'Anyone with the link'], ['private', 'Invite only']] as const).map(([value, label]) => <label key={value} className="flex items-center gap-3 text-sm"><input type="radio" name="visibility" value={value} checked={communityDetails.visibility === value} onChange={() => setCommunityDetails(current => ({ ...current, visibility: value }))} />{label}</label>)}</HiveCard>
-        <HiveButton type="submit" className="w-full">Save</HiveButton>
-      </form>}
+      {screen === 'details' && (
+        !isAuthenticated || !cid ? (
+          <HiveCard className="p-6 text-center text-sm text-muted">
+            Sign in with a creator community to edit community details.
+          </HiveCard>
+        ) : studioQuery.isLoading ? (
+          <HiveCard className="p-6 text-center text-sm text-muted">Loading community details…</HiveCard>
+        ) : studioQuery.isError ? (
+          <HiveCard className="space-y-3 p-6 text-center">
+            <p className="text-sm text-destructive">{getApiErrorMessage(studioQuery.error)}</p>
+            <HiveButton variant="ghost" onClick={() => studioQuery.refetch()}>Retry</HiveButton>
+          </HiveCard>
+        ) : (
+          <form onSubmit={saveCommunityDetails} className="space-y-3">
+            {detailsError && <p role="alert" className="rounded-xl bg-destructive/10 p-3 text-sm text-destructive">{detailsError}</p>}
+            <HiveCard className="space-y-3 p-4">
+              <label className="block text-sm">
+                Name
+                <input
+                  required
+                  minLength={2}
+                  maxLength={60}
+                  value={communityDetails.name}
+                  onChange={event => setCommunityDetails(current => ({ ...current, name: event.target.value }))}
+                  className="mt-1 h-11 w-full rounded-lg border border-line bg-page px-3"
+                />
+                {isApiError(updateCommunityMutation.error) && updateCommunityMutation.error.fieldErrors.name && (
+                  <span className="mt-1 block text-xs text-destructive">{updateCommunityMutation.error.fieldErrors.name}</span>
+                )}
+              </label>
+              <label className="block text-sm">
+                Tagline
+                <input
+                  maxLength={120}
+                  value={taglineDraft}
+                  onChange={event => setDetailsDraft(current => ({ ...current, tagline: event.target.value }))}
+                  placeholder="One short sentence"
+                  className="mt-1 h-11 w-full rounded-lg border border-line bg-page px-3"
+                />
+              </label>
+              <label className="block text-sm">
+                Link
+                <div className="mt-1 flex items-center rounded-lg border border-line bg-page pl-3 opacity-75">
+                  <span className="shrink-0 text-xs text-muted">/</span>
+                  <input aria-label="Community link" readOnly value={communityDetails.slug} className="h-11 min-w-0 flex-1 rounded-r-lg bg-transparent px-2 text-muted" />
+                </div>
+                <span className="mt-1 block text-xs text-muted">Community addresses are permanent after creation.</span>
+              </label>
+              <label className="block text-sm">
+                Category
+                <select
+                  value={communityDetails.category}
+                  onChange={event => setCommunityDetails(current => ({ ...current, category: event.target.value }))}
+                  className="mt-1 h-11 w-full rounded-lg border border-line bg-page px-3"
+                >
+                  {COMMUNITY_CATEGORIES.map(category => (
+                    <option key={category} value={category}>
+                      {category.charAt(0).toUpperCase() + category.slice(1)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block text-sm">
+                About
+                <textarea
+                  rows={3}
+                  maxLength={5000}
+                  value={communityDetails.about}
+                  onChange={event => setCommunityDetails(current => ({ ...current, about: event.target.value }))}
+                  className="mt-1 w-full rounded-lg border border-line bg-page p-3"
+                />
+              </label>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="block text-sm">
+                  City
+                  <input
+                    maxLength={60}
+                    value={communityDetails.city}
+                    onChange={event => setCommunityDetails(current => ({ ...current, city: event.target.value }))}
+                    className="mt-1 h-11 w-full rounded-lg border border-line bg-page px-3"
+                  />
+                </label>
+                <label className="block text-sm">
+                  Member word
+                  <input
+                    maxLength={24}
+                    value={memberWordDraft}
+                    onChange={event => setDetailsDraft(current => ({ ...current, member_word: event.target.value }))}
+                    placeholder="Members"
+                    className="mt-1 h-11 w-full rounded-lg border border-line bg-page px-3"
+                  />
+                </label>
+              </div>
+            </HiveCard>
+            <HiveCard className="space-y-3 p-4">
+              <h2 className="font-bold">Who can find it</h2>
+              {([['public', 'Anyone, listed in Discover'], ['unlisted', 'Anyone with the link'], ['private', 'Invite only']] as const).map(([value, label]) => (
+                <label key={value} className="flex items-center gap-3 text-sm">
+                  <input type="radio" name="visibility" value={value} checked={communityDetails.visibility === value} onChange={() => setCommunityDetails(current => ({ ...current, visibility: value }))} />
+                  {label}
+                </label>
+              ))}
+            </HiveCard>
+            <HiveButton type="submit" className="w-full" disabled={updateCommunityMutation.isPending}>
+              {updateCommunityMutation.isPending ? 'Saving…' : 'Save'}
+            </HiveButton>
+          </form>
+        )
+      )}
 
-      {screen === 'moderation' && <>
-        <h2 className="text-xs font-extrabold uppercase tracking-wide text-muted">Waiting for review</h2>
-        {reviewItems.length ? reviewItems.map(item => <HiveCard key={item.id} className="space-y-3 p-4"><p className="text-xs text-muted">{item.space} · {item.member} · {item.reason}</p><p>{item.text}</p><div className="flex gap-2"><HiveButton variant="ghost" className="flex-1" onClick={() => resolveReviewItem(item.id, 'Approved')}>Approve</HiveButton><HiveButton className="flex-1" onClick={() => resolveReviewItem(item.id, 'Removed')}>Remove</HiveButton></div></HiveCard>) : <HiveCard className="flex flex-col items-center gap-2 p-6 text-center"><Check className="text-good" /><b>All clear</b><p className="text-sm text-muted">Nothing waiting for review.</p></HiveCard>}
-        <HiveCard className="space-y-3 p-4"><h2 className="font-bold">Blocked words and phrases</h2><div className="flex flex-wrap gap-2">{moderation.blockedWords.map((word, index) => <span key={word} className="inline-flex items-center gap-2 rounded-full bg-soft px-3 py-1 text-sm">{word}<button type="button" aria-label={`Remove ${word}`} onClick={() => updateModeration({ blockedWords: moderation.blockedWords.filter((_, i) => i !== index) })}>×</button></span>)}</div><form onSubmit={event => { event.preventDefault(); const word = wordDraft.trim(); if (!word) return; if (moderation.blockedWords.includes(word)) return showToast('That word is already blocked.'); if (updateModeration({ blockedWords: [...moderation.blockedWords, word] })) setWordDraft('') }} className="flex gap-2"><input aria-label="Add a word" value={wordDraft} onChange={event => setWordDraft(event.target.value)} placeholder="Add a word or phrase" className="h-11 min-w-0 flex-1 rounded-lg border border-line bg-page px-3" /><HiveButton type="submit" variant="ghost">Add</HiveButton></form></HiveCard>
-        <HiveCard className="space-y-3 p-4"><h2 className="font-bold">Chat and post safety</h2><label className="block text-sm">Slow mode<select aria-label="Slow mode in chats" value={moderation.slowMode} onChange={event => updateModeration({ slowMode: event.target.value })} className="mt-1 h-11 w-full rounded-lg border border-line bg-page px-3"><option>Off</option><option>10 sec</option><option>30 sec</option><option>2 min</option></select></label>{switchRow('Hold links from new members for review', moderation.holdNewMemberLinks, holdNewMemberLinks => updateModeration({ holdNewMemberLinks }))}{switchRow("Review a new member's first post", moderation.reviewFirstPost, reviewFirstPost => updateModeration({ reviewFirstPost }))}{switchRow('Flag rude or spammy posts automatically', moderation.autoFlag, autoFlag => updateModeration({ autoFlag }))}</HiveCard>
-      </>}
+      {screen === 'moderation' && (
+        !isAuthenticated || !cid ? (
+          <HiveCard className="p-6 text-center text-sm text-muted">
+            Sign in with a creator community to manage moderation.
+          </HiveCard>
+        ) : modQueueQuery.isLoading || modSettingsQuery.isLoading ? (
+          <HiveCard className="p-6 text-center text-sm text-muted">Loading moderation…</HiveCard>
+        ) : modQueueQuery.isError || modSettingsQuery.isError ? (
+          <HiveCard className="space-y-3 p-6 text-center">
+            <p className="text-sm text-destructive">
+              {getApiErrorMessage(modQueueQuery.error || modSettingsQuery.error)}
+            </p>
+            <HiveButton
+              variant="ghost"
+              onClick={() => {
+                modQueueQuery.refetch()
+                modSettingsQuery.refetch()
+              }}
+            >
+              Retry
+            </HiveButton>
+          </HiveCard>
+        ) : (
+          <>
+            {moderationError && <p role="alert" className="rounded-xl bg-destructive/10 p-3 text-sm text-destructive">{moderationError}</p>}
+            <h2 className="text-xs font-extrabold uppercase tracking-wide text-muted">Waiting for review</h2>
+            {!modQueueQuery.data?.held_posts.length &&
+            !modQueueQuery.data?.held_comments.length &&
+            !modQueueQuery.data?.reports.length ? (
+              <HiveCard className="flex flex-col items-center gap-2 p-6 text-center">
+                <Check className="text-good" />
+                <b>All clear</b>
+                <p className="text-sm text-muted">Nothing waiting for review.</p>
+              </HiveCard>
+            ) : (
+              <div className="space-y-3">
+                {modQueueQuery.data.held_posts.map(post => (
+                  <HiveCard key={post.id} className="space-y-3 p-4">
+                    <p className="text-xs text-muted">Held post · {post.author.display_name} · {post.held_reason || 'Held'}</p>
+                    <p>{post.body ?? 'Held content'}</p>
+                    <div className="flex gap-2">
+                      <HiveButton variant="ghost" className="flex-1" disabled={moderateMutation.isPending} onClick={() => moderateMutation.mutate({ target_type: 'post', target_id: post.id, action: 'approve' })}>Approve</HiveButton>
+                      <HiveButton className="flex-1" disabled={moderateMutation.isPending} onClick={() => moderateMutation.mutate({ target_type: 'post', target_id: post.id, action: 'remove' })}>Remove</HiveButton>
+                    </div>
+                  </HiveCard>
+                ))}
+                {modQueueQuery.data.held_comments.map(comment => (
+                  <HiveCard key={comment.id} className="space-y-3 p-4">
+                    <p className="text-xs text-muted">Held comment · {comment.author.display_name}</p>
+                    <p>{comment.body}</p>
+                    <div className="flex gap-2">
+                      <HiveButton variant="ghost" className="flex-1" disabled={moderateMutation.isPending} onClick={() => moderateMutation.mutate({ target_type: 'comment', target_id: comment.id, action: 'approve' })}>Approve</HiveButton>
+                      <HiveButton className="flex-1" disabled={moderateMutation.isPending} onClick={() => moderateMutation.mutate({ target_type: 'comment', target_id: comment.id, action: 'remove' })}>Remove</HiveButton>
+                    </div>
+                  </HiveCard>
+                ))}
+                {modQueueQuery.data.reports.map(report => {
+                  const targetType = report.target_type === 'comment' ? 'comment' : 'post'
+                  return (
+                    <HiveCard key={report.id} className="space-y-3 p-4">
+                      <p className="text-xs text-muted">Report ({targetType}) · {report.reason}{report.automatic ? ' · Automatic' : ''}</p>
+                      {report.details && <p>{report.details}</p>}
+                      <div className="flex gap-2">
+                        <HiveButton variant="ghost" className="flex-1" disabled={moderateMutation.isPending} onClick={() => moderateMutation.mutate({ target_type: targetType, target_id: report.target_id, action: 'approve' })}>Keep &amp; resolve</HiveButton>
+                        <HiveButton className="flex-1" disabled={moderateMutation.isPending} onClick={() => moderateMutation.mutate({ target_type: targetType, target_id: report.target_id, action: 'remove' })}>Remove</HiveButton>
+                      </div>
+                    </HiveCard>
+                  )
+                })}
+              </div>
+            )}
+
+            <HiveCard className="space-y-3 p-4">
+              <h2 className="font-bold">Blocked words and phrases</h2>
+              <div className="flex flex-wrap gap-2">
+                {(modSettingsQuery.data?.blocked_terms ?? []).map((word, index) => (
+                  <span key={`${word}-${index}`} className="inline-flex items-center gap-2 rounded-full bg-soft px-3 py-1 text-sm">
+                    {word}
+                    <button
+                      type="button"
+                      aria-label={`Remove ${word}`}
+                      disabled={updateModSettingsMutation.isPending}
+                      onClick={() =>
+                        updateModSettingsMutation.mutate({
+                          blocked_terms: (modSettingsQuery.data?.blocked_terms ?? []).filter((_, i) => i !== index),
+                        })
+                      }
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+              <form
+                onSubmit={event => {
+                  event.preventDefault()
+                  const word = wordDraft.trim()
+                  if (!word) return
+                  const existing = modSettingsQuery.data?.blocked_terms ?? []
+                  if (existing.some(w => w.toLowerCase() === word.toLowerCase())) {
+                    return showToast('That word is already blocked.')
+                  }
+                  updateModSettingsMutation.mutate(
+                    { blocked_terms: [...existing, word] },
+                    { onSuccess: () => setWordDraft('') }
+                  )
+                }}
+                className="flex gap-2"
+              >
+                <input aria-label="Add a word" value={wordDraft} onChange={event => setWordDraft(event.target.value)} placeholder="Add a word or phrase" className="h-11 min-w-0 flex-1 rounded-lg border border-line bg-page px-3" />
+                <HiveButton type="submit" variant="ghost" disabled={updateModSettingsMutation.isPending}>Add</HiveButton>
+              </form>
+            </HiveCard>
+
+            <HiveCard className="space-y-3 p-4">
+              <h2 className="font-bold">Chat and post safety</h2>
+              {switchRow(
+                'Hold links from new members for review',
+                Boolean(modSettingsQuery.data?.hold_links_new),
+                hold_links_new => updateModSettingsMutation.mutate({ hold_links_new })
+              )}
+              {switchRow(
+                "Review a new member's first post",
+                Boolean(modSettingsQuery.data?.review_first_post),
+                review_first_post => updateModSettingsMutation.mutate({ review_first_post })
+              )}
+            </HiveCard>
+          </>
+        )
+      )}
 
       {screen === 'quests' && <>
         <p className="text-sm text-muted">Reward the things you want members to do. Fans see these on their community home.</p>
@@ -515,14 +1019,101 @@ function CreatorToolsContent() {
         </HiveCard>
       </>}
 
-      {screen === 'pricing' && <HiveCard className="space-y-3 p-4">
-        <p className="text-sm text-muted">Inner Circle in Halo House. Fan Club stays free.</p>
-        {([['Monthly', 'monthly', 'monthlyEnabled'], ['Yearly', 'yearly', 'yearlyEnabled'], ['Lifetime', 'lifetime', 'lifetimeEnabled']] as const).map(([label, key, enabledKey]) => <div key={key} className="space-y-2 rounded-xl border border-line p-3">{switchRow(label, pricing[enabledKey], enabled => setPricing(current => ({ ...current, [enabledKey]: enabled })))}{pricing[enabledKey] && <label className="block text-sm">Price (₦)<input type="number" min="0" step="500" value={pricing[key]} onChange={event => setPricing(current => ({ ...current, [key]: event.target.value }))} className="mt-1 h-11 w-full rounded-lg border border-line bg-page px-3 text-right" aria-label={`${label} price in naira`} /></label>}</div>)}
-        <div className="space-y-2 rounded-xl border border-line p-3">{switchRow('Pay what you want', pricing.payWhatYouWantEnabled, enabled => setPricing(current => ({ ...current, payWhatYouWantEnabled: enabled })))}{pricing.payWhatYouWantEnabled && <label className="block text-sm">Minimum per month (₦)<input type="number" min="0" step="500" value={pricing.payWhatYouWant} onChange={event => setPricing(current => ({ ...current, payWhatYouWant: event.target.value }))} className="mt-1 h-11 w-full rounded-lg border border-line bg-page px-3 text-right" /></label>}</div>
-        <label className="block text-sm">Free trial<select value={pricing.trial} onChange={event => setPricing(current => ({ ...current, trial: event.target.value }))} className="mt-1 h-11 w-full rounded-lg border border-line bg-page px-3"><option value="0">None</option><option value="7">7 days</option><option value="14">14 days</option><option value="30">30 days</option></select></label>
-        <div className="rounded-xl bg-soft p-3"><b>What fans see</b><p className="mt-1 text-sm">Fan Club · Free{pricing.monthlyEnabled ? ` · Inner Circle · ${naira(Number(pricing.monthly) || 0)}/month` : ''}</p>{pricing.yearlyEnabled && <p className="text-sm">Yearly · {naira(Number(pricing.yearly) || 0)}/year</p>}{pricing.lifetimeEnabled && <p className="text-sm">Lifetime · {naira(Number(pricing.lifetime) || 0)}</p>}{pricing.payWhatYouWantEnabled && <p className="text-sm">Pay what you want · from {naira(Number(pricing.payWhatYouWant) || 0)}/month</p>}</div>
-        <p className="text-xs text-muted">Price changes apply to new members. Current members keep their price.</p><HiveButton onClick={() => saveSimple('pricing', pricing)}>Save pricing</HiveButton>
-      </HiveCard>}
+      {screen === 'pricing' && (
+        !isAuthenticated || !cid ? (
+          <HiveCard className="p-6 text-center text-sm text-muted">
+            Sign in with a creator community to manage tier pricing.
+          </HiveCard>
+        ) : tiersQuery.isLoading ? (
+          <HiveCard className="p-6 text-center text-sm text-muted">Loading tiers and prices…</HiveCard>
+        ) : tiersQuery.isError ? (
+          <HiveCard className="space-y-3 p-6 text-center">
+            <p className="text-sm text-destructive">{getApiErrorMessage(tiersQuery.error)}</p>
+            <HiveButton variant="ghost" onClick={() => tiersQuery.refetch()}>Retry</HiveButton>
+          </HiveCard>
+        ) : !activePricingTier ? (
+          <HiveCard className="space-y-3 p-6 text-center">
+            <b>No paid tiers yet</b>
+            <p className="text-sm text-muted">Create a paid tier first before configuring monthly, yearly, or lifetime pricing.</p>
+            <Link href="/dashboard/memberships" className="inline-block rounded-full bg-ink px-5 py-2.5 text-sm font-bold text-white">Go to memberships</Link>
+          </HiveCard>
+        ) : (
+          <HiveCard className="space-y-3 p-4">
+            {paidTiers.length > 1 ? (
+              <label className="block text-sm">
+                Paid tier
+                <select
+                  value={activePricingTier.id}
+                  onChange={event => setSelectedTierId(event.target.value)}
+                  className="mt-1 h-11 w-full rounded-lg border border-line bg-page px-3"
+                >
+                  {paidTiers.map(tier => (
+                    <option key={tier.id} value={tier.id}>{tier.name}</option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <p className="text-sm text-muted">{activePricingTier.name} pricing. Free tiers stay free.</p>
+            )}
+            {pricingError && <p role="alert" className="rounded-xl bg-destructive/10 p-3 text-xs text-destructive">{pricingError}</p>}
+            {([['Monthly', 'monthly', 'monthlyEnabled'], ['Yearly', 'yearly', 'yearlyEnabled'], ['Lifetime', 'lifetime', 'lifetimeEnabled']] as const).map(([label, key, enabledKey]) => (
+              <div key={key} className="space-y-2 rounded-xl border border-line p-3">
+                {switchRow(label, pricing[enabledKey], enabled => setPricing(current => ({ ...current, [enabledKey]: enabled })))}
+                {pricing[enabledKey] && (
+                  <label className="block text-sm">
+                    Price (₦, min ₦100)
+                    <input
+                      type="number"
+                      min="100"
+                      step="100"
+                      value={pricing[key]}
+                      onChange={event => setPricing(current => ({ ...current, [key]: event.target.value }))}
+                      className="mt-1 h-11 w-full rounded-lg border border-line bg-page px-3 text-right"
+                      aria-label={`${label} price in naira`}
+                    />
+                  </label>
+                )}
+              </div>
+            ))}
+            <div className="space-y-2 rounded-xl border border-line p-3">
+              {switchRow('Pay what you want (Monthly)', pricing.payWhatYouWantEnabled, enabled => setPricing(current => ({ ...current, payWhatYouWantEnabled: enabled, ...(enabled ? { monthlyEnabled: true } : {}) })))}
+              {pricing.payWhatYouWantEnabled && (
+                <label className="block text-sm">
+                  Minimum per month (₦, min ₦100)
+                  <input
+                    type="number"
+                    min="100"
+                    step="100"
+                    value={pricing.payWhatYouWant}
+                    onChange={event => setPricing(current => ({ ...current, payWhatYouWant: event.target.value }))}
+                    className="mt-1 h-11 w-full rounded-lg border border-line bg-page px-3 text-right"
+                  />
+                </label>
+              )}
+            </div>
+            <label className="block text-sm">
+              Free trial
+              <select value={pricing.trial} onChange={event => setPricing(current => ({ ...current, trial: event.target.value }))} className="mt-1 h-11 w-full rounded-lg border border-line bg-page px-3">
+                <option value="0">None</option>
+                <option value="7">7 days</option>
+                <option value="14">14 days</option>
+                <option value="30">30 days</option>
+              </select>
+            </label>
+            <div className="rounded-xl bg-soft p-3">
+              <b>What fans see</b>
+              <p className="mt-1 text-sm">{activePricingTier.name}{pricing.monthlyEnabled ? ` · ${naira(Number(pricing.monthly) || 0)}/month` : ''}</p>
+              {pricing.yearlyEnabled && <p className="text-sm">Yearly · {naira(Number(pricing.yearly) || 0)}/year</p>}
+              {pricing.lifetimeEnabled && <p className="text-sm">Lifetime · {naira(Number(pricing.lifetime) || 0)}</p>}
+              {pricing.payWhatYouWantEnabled && <p className="text-sm">Pay what you want · from {naira(Number(pricing.payWhatYouWant) || 0)}/month</p>}
+            </div>
+            <p className="text-xs text-muted">Price changes apply to new members. Current members keep their price.</p>
+            <HiveButton onClick={() => savePricingMutation.mutate()} disabled={savePricingMutation.isPending}>
+              {savePricingMutation.isPending ? 'Saving pricing…' : 'Save pricing'}
+            </HiveButton>
+          </HiveCard>
+        )
+      )}
 
       {screen === 'selar' && <>
         <p className="text-sm text-muted">Link products from your Selar store. Anyone who buys one gets the tier you pick, automatically.</p>
@@ -560,8 +1151,34 @@ function CreatorToolsContent() {
       {screen === 'integrations' && <HiveCard className="divide-y divide-line">{INTEGRATIONS.map(([name, description], index) => <div key={name} className="flex min-h-20 items-center gap-3 py-3"><div className="min-w-0 flex-1"><b>{name}</b><p className="text-xs text-muted">{description}</p></div><HiveButton variant={integrations[index] ? 'ghost' : 'default'} className="h-btn-sm" onClick={() => { const next = integrations.map((connected, i) => i === index ? !connected : connected); if (persist('integrations', next)) { setIntegrations(next); showToast(`${name} ${next[index] ? 'connected' : 'disconnected'}.`) } }}>{integrations[index] ? 'Disconnect' : 'Connect'}</HiveButton></div>)}</HiveCard>}
 
       {screen === 'plans' && <>
-        <p className="text-sm text-muted">Example prices. Higher plans pay a lower fee on every sale.</p>
-        {PLANS.map(plan => <HiveCard key={plan.id} className={`space-y-3 p-4 ${plan.id === 'pro' ? 'border-accent' : ''}`}>{plan.id === 'pro' && <span className="w-fit rounded-full bg-honey-soft px-3 py-1 text-xs font-bold text-honey">BEST FOR GROWING</span>}<div className="flex items-start gap-3"><b className="flex-1 text-lg">{plan.name}</b><div className="text-right"><b>{plan.price}</b><p className="text-xs text-muted">{plan.fee}</p></div></div><ul className="space-y-1 text-sm">{plan.features.map(feature => <li key={feature} className="flex gap-2"><Check className="size-4 shrink-0 text-good" />{feature}</li>)}</ul><HiveButton variant={currentPlan === plan.id ? 'ghost' : 'default'} className="w-full" disabled={currentPlan === plan.id} onClick={() => { if (persist('plan', plan.id)) { setCurrentPlan(plan.id); showToast(`Switched to ${plan.name}.`) } }}>{currentPlan === plan.id ? 'Current plan' : `Switch to ${plan.name}`}</HiveButton></HiveCard>)}
+        <p className="text-sm text-muted">Creator plan tiers. Higher plans unlock more communities and lower platform fees.</p>
+        {PLANS.map(plan => {
+          const activePlan = creator?.plan ?? 'starter'
+          const isCurrent = activePlan === plan.id
+          return (
+            <HiveCard key={plan.id} className={`space-y-3 p-4 ${plan.id === 'pro' ? 'border-accent' : ''}`}>
+              {plan.id === 'pro' && <span className="w-fit rounded-full bg-honey-soft px-3 py-1 text-xs font-bold text-honey">BEST FOR GROWING</span>}
+              <div className="flex items-start gap-3">
+                <b className="flex-1 text-lg">{plan.name}</b>
+                <div className="text-right">
+                  <b>{plan.price}</b>
+                  <p className="text-xs text-muted">{plan.fee}</p>
+                </div>
+              </div>
+              <ul className="space-y-1 text-sm">
+                {plan.features.map(feature => <li key={feature} className="flex gap-2"><Check className="size-4 shrink-0 text-good" />{feature}</li>)}
+              </ul>
+              <HiveButton
+                variant={isCurrent ? 'ghost' : 'default'}
+                className="w-full"
+                disabled={isCurrent}
+                onClick={() => showToast(`Your account is on the ${activePlan} plan. Plan changes are managed outside this studio.`)}
+              >
+                {isCurrent ? 'Current plan' : `Switch to ${plan.name}`}
+              </HiveButton>
+            </HiveCard>
+          )
+        })}
       </>}
 
       {screen === 'import' && <>

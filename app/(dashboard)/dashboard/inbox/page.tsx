@@ -1,11 +1,14 @@
 'use client'
 
 import { useEffect, useState, type FormEvent } from 'react'
-import { Coins, Send } from 'lucide-react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Check, Coins, Send } from 'lucide-react'
 import { HiveButton } from '@/components/hive/HiveButton'
 import { HiveCard } from '@/components/hive/HiveCard'
 import { HivePill } from '@/components/hive/HivePill'
 import { Input } from '@/components/ui/input'
+import { getApiErrorMessage, moderationApi, type ModerationAction } from '@/lib/api'
+import { useHiveAuth } from '@/lib/hive-auth'
 import { usePrototype } from '@/lib/prototype-state'
 
 type InboxTab = 'paid' | 'messages' | 'reports'
@@ -23,10 +26,10 @@ const CONVERSATIONS: Conversation[] = [
   { id: '3', name: 'Musa', lastMessage: 'When is the next masterclass?', time: 'Yesterday', unread: false, tier: 'Fan Club' },
 ]
 
-const REPORT = { community: 'Wins', comment: 'Buy followers at cheap-likes dot ng', type: 'Spam · 4 reports' }
-
 export default function InboxPage() {
   const { state, showToast, openModal } = usePrototype()
+  const queryClient = useQueryClient()
+  const { activeCreatorCommunityId, activeCreatorCommunity, isAuthenticated } = useHiveAuth()
   const [tab, setTab] = useState<InboxTab>('paid')
   const [conversation, setConversation] = useState(CONVERSATIONS[0])
   const [search, setSearch] = useState('')
@@ -35,8 +38,31 @@ export default function InboxPage() {
   const [read, setRead] = useState<Record<string, boolean>>({})
   const [paidDrafts, setPaidDrafts] = useState<Record<string, string>>({})
   const [answered, setAnswered] = useState<Record<string, string>>({})
-  const [reportDecision, setReportDecision] = useState('')
   const [loadError, setLoadError] = useState(false)
+
+  const queueQuery = useQuery({
+    queryKey: ['moderation-queue', activeCreatorCommunityId],
+    queryFn: () => moderationApi.getModerationQueue(activeCreatorCommunityId!),
+    enabled: isAuthenticated && Boolean(activeCreatorCommunityId),
+  })
+
+  const moderateMutation = useMutation({
+    mutationFn: (payload: ModerationAction) =>
+      moderationApi.moderate(activeCreatorCommunityId!, payload),
+    onSuccess: async (_, variables) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['moderation-queue', activeCreatorCommunityId] }),
+        queryClient.invalidateQueries({ queryKey: ['feed', activeCreatorCommunityId] }),
+      ])
+      showToast(variables.action === 'approve' ? 'Approved and kept.' : 'Item removed.')
+    },
+    onError: error => showToast(getApiErrorMessage(error)),
+  })
+
+  const queue = queueQuery.data
+  const moderationCount = queue
+    ? queue.held_posts.length + queue.held_comments.length + queue.reports.length
+    : 0
 
   useEffect(() => {
     try {
@@ -46,7 +72,6 @@ export default function InboxPage() {
         setReplies(saved.replies || {})
         setRead(saved.read || {})
         setAnswered(saved.answered || {})
-        setReportDecision(saved.reportDecision || '')
       }
     } catch {
       // Keep the inbox usable and show that persisted demo data was unavailable.
@@ -54,7 +79,7 @@ export default function InboxPage() {
     }
   }, [])
 
-  const persist = (next: { replies: Record<string, string[]>; read: Record<string, boolean>; answered: Record<string, string>; reportDecision: string }) => {
+  const persist = (next: { replies: Record<string, string[]>; read: Record<string, boolean>; answered: Record<string, string> }) => {
     try {
       localStorage.setItem('nectrr-hive.creator-inbox.v1', JSON.stringify(next))
       return true
@@ -68,7 +93,7 @@ export default function InboxPage() {
     const nextRead = { ...read, [item.id]: true }
     setConversation(item)
     setRead(nextRead)
-    persist({ replies, read: nextRead, answered, reportDecision })
+    persist({ replies, read: nextRead, answered })
   }
 
   const sendReply = (event: FormEvent<HTMLFormElement>) => {
@@ -80,7 +105,7 @@ export default function InboxPage() {
     const nextReplies = { ...replies, [conversation.id]: [...(replies[conversation.id] || []), text] }
     setReplies(nextReplies)
     setDraft('')
-    persist({ replies: nextReplies, read, answered, reportDecision })
+    persist({ replies: nextReplies, read, answered })
     showToast('Reply sent.')
   }
 
@@ -92,16 +117,8 @@ export default function InboxPage() {
     const nextAnswered = { ...answered, [id]: text }
     setAnswered(nextAnswered)
     setPaidDrafts(current => ({ ...current, [id]: '' }))
-    persist({ replies, read, answered: nextAnswered, reportDecision })
+    persist({ replies, read, answered: nextAnswered })
     showToast('Paid DM answered. Coins released to your wallet.')
-  }
-
-  const decideReport = (decision: string) => {
-    if (state.x.guest) return openModal('account')
-    if (state.x.offline) return showToast('No internet connection. Report was not updated.')
-    setReportDecision(decision)
-    persist({ replies, read, answered, reportDecision: decision })
-    showToast(`Report ${decision.toLowerCase()}.`)
   }
 
   const visibleConversations = (state.x.empty ? [] : CONVERSATIONS).filter(item => item.name.toLowerCase().includes(search.trim().toLowerCase()))
@@ -114,7 +131,7 @@ export default function InboxPage() {
         {([
           ['paid', `Paid DMs · ${PAID_DMS.filter(item => !answered[item.id]).length}`],
           ['messages', 'Messages'],
-          ['reports', `Reports · ${reportDecision ? 0 : 1}`],
+          ['reports', `Reports · ${moderationCount}`],
         ] as const).map(([value, label]) => <button key={value} role="tab" aria-selected={tab === value} onClick={() => setTab(value)} className={`shrink-0 rounded-full px-4 py-2 text-sm font-bold ${tab === value ? 'bg-ink text-white' : 'bg-surface text-muted'}`}>{label}</button>)}
       </div>
 
@@ -149,15 +166,108 @@ export default function InboxPage() {
         </HiveCard>
       </div>}
 
-      {tab === 'reports' && (reportDecision ? <HiveCard className="p-6 text-center"><b>All clear</b><p className="mt-1 text-sm text-muted">Report {reportDecision.toLowerCase()}.</p></HiveCard> : <HiveCard className="space-y-3 p-4">
-        <div className="flex items-center justify-between gap-2"><b>Comment in Wins</b><HivePill variant="honey">{REPORT.type}</HivePill></div>
-        <p className="rounded-xl border border-line bg-page p-3 text-sm">“{REPORT.comment}”</p>
-        <div className="flex flex-wrap gap-2">
-          <HiveButton onClick={() => decideReport('Removed')}>Remove</HiveButton>
-          <HiveButton variant="ghost" onClick={() => decideReport('Kept')}>Keep</HiveButton>
-          <HiveButton variant="ghost" onClick={() => decideReport('Member muted')}>Mute</HiveButton>
-        </div>
-      </HiveCard>)}
+      {tab === 'reports' && (
+        !isAuthenticated || !activeCreatorCommunityId ? (
+          <HiveCard className="p-6 text-center text-sm text-muted">
+            Sign in with a creator community to review held posts, comments and reports.
+          </HiveCard>
+        ) : queueQuery.isLoading ? (
+          <HiveCard className="p-6 text-center text-sm text-muted">
+            Loading moderation queue for {activeCreatorCommunity?.name ?? 'your community'}…
+          </HiveCard>
+        ) : queueQuery.isError ? (
+          <HiveCard className="space-y-3 p-6 text-center">
+            <p className="text-sm text-destructive">{getApiErrorMessage(queueQuery.error)}</p>
+            <HiveButton variant="ghost" onClick={() => queueQuery.refetch()}>Retry</HiveButton>
+          </HiveCard>
+        ) : moderationCount === 0 ? (
+          <HiveCard className="flex flex-col items-center gap-2 p-6 text-center">
+            <Check className="text-good" />
+            <b>All clear</b>
+            <p className="text-sm text-muted">No held posts, comments, or open reports in {activeCreatorCommunity?.name ?? 'this community'}.</p>
+          </HiveCard>
+        ) : (
+          <div className="space-y-3">
+            {queue?.held_posts.map(post => (
+              <HiveCard key={post.id} className="space-y-3 p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <b>Held post · {post.author.display_name}</b>
+                  <HivePill variant="honey">{post.held_reason || 'Held for review'}</HivePill>
+                </div>
+                <p className="rounded-xl border border-line bg-page p-3 text-sm">{post.body ?? 'Content held for review'}</p>
+                <div className="flex flex-wrap gap-2">
+                  <HiveButton
+                    disabled={moderateMutation.isPending}
+                    onClick={() => moderateMutation.mutate({ target_type: 'post', target_id: post.id, action: 'approve' })}
+                  >
+                    Approve
+                  </HiveButton>
+                  <HiveButton
+                    variant="ghost"
+                    disabled={moderateMutation.isPending}
+                    onClick={() => moderateMutation.mutate({ target_type: 'post', target_id: post.id, action: 'remove' })}
+                  >
+                    Remove
+                  </HiveButton>
+                </div>
+              </HiveCard>
+            ))}
+
+            {queue?.held_comments.map(comment => (
+              <HiveCard key={comment.id} className="space-y-3 p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <b>Held comment · {comment.author.display_name}</b>
+                  <HivePill variant="honey">Held comment</HivePill>
+                </div>
+                <p className="rounded-xl border border-line bg-page p-3 text-sm">{comment.body}</p>
+                <div className="flex flex-wrap gap-2">
+                  <HiveButton
+                    disabled={moderateMutation.isPending}
+                    onClick={() => moderateMutation.mutate({ target_type: 'comment', target_id: comment.id, action: 'approve' })}
+                  >
+                    Approve
+                  </HiveButton>
+                  <HiveButton
+                    variant="ghost"
+                    disabled={moderateMutation.isPending}
+                    onClick={() => moderateMutation.mutate({ target_type: 'comment', target_id: comment.id, action: 'remove' })}
+                  >
+                    Remove
+                  </HiveButton>
+                </div>
+              </HiveCard>
+            ))}
+
+            {queue?.reports.map(report => {
+              const targetType = report.target_type === 'comment' ? 'comment' : 'post'
+              return (
+                <HiveCard key={report.id} className="space-y-3 p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <b>Reported {targetType}</b>
+                    <HivePill variant="honey">{report.reason}{report.automatic ? ' · Auto' : ''}</HivePill>
+                  </div>
+                  {report.details && <p className="rounded-xl border border-line bg-page p-3 text-sm">{report.details}</p>}
+                  <div className="flex flex-wrap gap-2">
+                    <HiveButton
+                      disabled={moderateMutation.isPending}
+                      onClick={() => moderateMutation.mutate({ target_type: targetType, target_id: report.target_id, action: 'remove' })}
+                    >
+                      Remove
+                    </HiveButton>
+                    <HiveButton
+                      variant="ghost"
+                      disabled={moderateMutation.isPending}
+                      onClick={() => moderateMutation.mutate({ target_type: targetType, target_id: report.target_id, action: 'approve' })}
+                    >
+                      Keep &amp; resolve
+                    </HiveButton>
+                  </div>
+                </HiveCard>
+              )
+            })}
+          </div>
+        )
+      )}
     </div>
   )
 }
