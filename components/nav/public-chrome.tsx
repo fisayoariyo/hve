@@ -63,9 +63,9 @@ export function PublicChrome({ children, googleEnabled = false }: { children: Re
             )}
           </div>
         </header>
-        <PublicNav onLogin={openLogin} />
+        <PublicNav onLogin={openLogin} showBottomNav={false} />
         <LoginDialog open={loginOpen} onOpenChange={setLoginOpen} googleEnabled={googleEnabled} />
-        <LoginDialogContext.Provider value={openLogin}><main className="min-h-screen bg-page pb-16 pt-14 md:pb-0 md:pt-14">{children}</main></LoginDialogContext.Provider>
+        <LoginDialogContext.Provider value={openLogin}><main className="min-h-screen bg-page pb-0 pt-14 md:pb-0 md:pt-14">{children}</main></LoginDialogContext.Provider>
       </>
     )
   }

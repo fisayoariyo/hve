@@ -5,7 +5,7 @@ import { useSession } from 'next-auth/react'
 import { usePathname } from 'next/navigation'
 import { Globe, Home, Radio, UserRound } from 'lucide-react'
 
-export function PublicNav({ onLogin }: { onLogin?: () => void }) {
+export function PublicNav({ onLogin, showBottomNav = true }: { onLogin?: () => void; showBottomNav?: boolean }) {
   const { data: session } = useSession()
   const pathname = usePathname()
 
@@ -29,17 +29,19 @@ export function PublicNav({ onLogin }: { onLogin?: () => void }) {
           </div>
         </div>
       </header>
-      <nav aria-label="Visitor navigation" className="fixed inset-x-0 bottom-0 z-40 mx-auto flex h-16 w-full max-w-[480px] items-center justify-around border-t border-line bg-surface md:hidden">
-        {([
-          ['/welcome', 'Explore', Home],
-          ['/discover', 'Browse', Globe],
-          ['/live', 'Live', Radio],
-          ['/login', 'Log in', UserRound],
-        ] as const).map(([href, label, Icon]) => {
-          const active = pathname === href
-          return label === 'Log in' && onLogin ? <button key={href} type="button" onClick={onLogin} className="flex min-h-11 min-w-14 flex-col items-center justify-center gap-1 text-xs text-muted"><Icon size={21}/>{label}</button> : <Link key={href} href={href} className={`flex min-h-11 min-w-14 flex-col items-center justify-center gap-1 text-xs ${active ? 'font-bold text-accent' : 'text-muted'}`}><Icon size={21}/>{label}</Link>
-        })}
-      </nav>
+      {showBottomNav && (
+        <nav aria-label="Visitor navigation" className="fixed inset-x-0 bottom-0 z-40 mx-auto flex h-16 w-full max-w-[480px] items-center justify-around border-t border-line bg-surface md:hidden">
+          {([
+            ['/welcome', 'Explore', Home],
+            ['/discover', 'Browse', Globe],
+            ['/live', 'Live', Radio],
+            ['/login', 'Log in', UserRound],
+          ] as const).map(([href, label, Icon]) => {
+            const active = pathname === href
+            return label === 'Log in' && onLogin ? <button key={href} type="button" onClick={onLogin} className="flex min-h-11 min-w-14 flex-col items-center justify-center gap-1 text-xs text-muted"><Icon size={21}/>{label}</button> : <Link key={href} href={href} className={`flex min-h-11 min-w-14 flex-col items-center justify-center gap-1 text-xs ${active ? 'font-bold text-accent' : 'text-muted'}`}><Icon size={21}/>{label}</Link>
+          })}
+        </nav>
+      )}
     </>
   )
 }
